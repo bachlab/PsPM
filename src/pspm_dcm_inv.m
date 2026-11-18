@@ -602,7 +602,8 @@ if ~options.getrf
         foo = diff(events{1}{sn}(trls, :, :), [], 3)';
         foo(aSCR_dummy == 1) = 0.1;
         u(5 + u(2, 1) + (1:u(2, 1)), :) = repmat(foo(:), 1, size(u, 2));
-        aSCR_ln(1:aSCRno, trl) = foo(:, 1); % save first trial for transformation of parameter values into seconds
+        % aSCR_ln(1:aSCRno, trl) = foo(:, 1); % save first trial for transformation of parameter values into seconds
+        aSCR_ln(1:aSCRno, trls) = foo; % save all trials in window (needed when depth > number of trials)
         % - get aSCR SD upper bound (zero for dummy events, fixed SD for constrained models)
         upper_bound = min([foo(:)/2, repmat(model.constrained, [numel(foo), 1])], [], 2);
         u(5 + 2 * u(2, 1) + (1:u(2, 1)), :) = repmat(upper_bound, [1, size(u, 2)]) - sigma_offset;
@@ -829,7 +830,7 @@ if ~options.getrf
       newzfactor = model.zfactor;
     end
 
-    for trl = trlindx
+    for trl = 1:trlno   % all trials, also when depth > number of trials (single window)
       for k = 1:aSCRno
         sig.G0 = aSCR_ln(k, trl);
         aTheta(trl).m(k) = sigm(aTheta(trl).m(k), sig);
