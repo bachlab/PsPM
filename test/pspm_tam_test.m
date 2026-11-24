@@ -888,6 +888,12 @@ methods (Test)
         testCase.verifyEqual(sts, 1);
         testCase.verifyEqual(out.data.Y{1}, response-response(3), 'AbsTol', 1e-12);
     end
+    function onsetOutsideRecordingRejected(testCase)
+        [model, options] = testCase.fixture;            % recording is 40 s long
+        model.timing.onsets = {[10 20 500]};
+        sts = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end  
     function conditionsInLaterSessionsAreIncluded(testCase)
         [model, options, response] = testCase.fixture;
         model.datafile = {model.datafile, model.datafile};
@@ -942,6 +948,15 @@ methods (Test)
         [sts, out] = pspm_tam(model, options);
         testCase.verifyEqual(sts, 1);
         testCase.verifyEqual(out.data.Y{1}, response-response(1), 'AbsTol', 1e-10);
+    end
+    function fitRuntimeErrorIsMarkedFailed(testCase)
+        [model, options] = testCase.fixture;
+        model.if = struct('fhandle', @(p) [1 2]*[3 4], 'args', 1, 'lb', 0, 'ub', 2);   % input function throws
+        [sts, out] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:tam_fit_error');
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.fit.status, 'failed');
+        testCase.verifyTrue(isnan(out.fit.exitflag(1)));
+        testCase.verifyTrue(all(isnan(out.fit.Y{1})));
     end
     function remainingNaNsAreExcludedFromFit(testCase)
         [model, options] = testCase.fixture;

@@ -341,7 +341,19 @@ for k=1:n_file
       [lsts, s] = pspm_extract_segments('data', y{k}, sr(k), timing{k}, extrsgopt); % does it get znormed proparly?
   end
 
+  % Check that every onset lies inside the recording of this session.
+  if strcmpi(model.timeunits, 'markers')
+      check_timing = file_timing;       % marker onsets already converted to seconds
+  else
+      check_timing = timing{k};         % seconds (sample onsets were converted above)
+  end
+  session_duration = numel(y{k}) / sr(k);
+  if any(cellfun(@(x) any(x < 0 | x >= session_duration), check_timing.onsets))
+      warning('ID:invalid_input', 'Event onsets must lie inside the recording (session %d).', k);   return;
+  end
+
   if lsts<1, warning('ID:error_extract_segments','An error occured in pspm_extract_segments.'); return; end
+
 
   condition_names = timing{1}.names; % all conditions need to be in the first timing file 
   % maybe we should find all uniqe conditions in all timing files  !!!!
@@ -511,17 +523,21 @@ for i=1:n_exp_cond
   % RSS = @(x) norm(conv_y - predicted_y(x), 2)^2;
   RSS = @(x) norm( select_observed(conv_y) - select_observed(predicted_y(x)), 2)^2;
 
-  % Minimization of RSS
-  % warning off all
-  % [~, fitted{1,i}.optargs, fitted{1,i}.fval, fsts, fmincon_output] = ...
-  %   evalc('fmincon(RSS,model.if.args,[],[],[],[],model.if.lb,model.if.ub)'); % lb ub for opt. why not Nelder–Mead / fminsearch.!!?? like in the paper?
-  % warning on all
 
   % Suppress optimizer progress output without changing warning settings.
-  optimizer_options = optimset('Display', 'off'); % could be added to the options
+  optimizer_options = optimset('Display', 'off'); % could be added to the options ?
 
-  [fitted{1,i}.optargs, fitted{1,i}.fval, fsts, fmincon_output] = ...
-      fmincon(RSS, model.if.args, [], [], [], [], model.if.lb, model.if.ub, [], optimizer_options);
+  try
+      [fitted{1,i}.optargs, fitted{1,i}.fval, fsts, fmincon_output] = ...
+          fmincon(RSS, model.if.args, [], [], [], [], model.if.lb, model.if.ub, [], optimizer_options);
+  catch fit_error
+      % A runtime error (e.g. in the input function) is treated as a failed fit.
+      warning('ID:tam_fit_error', 'Fit for condition "%s" raised an error: %s', condition_names{i}, fit_error.message); % lb ub for opt. why not Nelder–Mead / fminsearch.!!?? like in the paper?
+      fitted{1,i}.optargs = NaN(size(model.if.args));
+      fitted{1,i}.fval = NaN;
+      fsts = NaN;                                          % no exitflag
+      fmincon_output = struct('message', fit_error.message);
+  end
 
   % Record the optimization outcome for this condition.
   fitted{1,i}.exitflag = fsts;
