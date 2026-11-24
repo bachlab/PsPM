@@ -758,4 +758,419 @@ end
 
 end
 
+
+
+%% ========================================================================
+%% [REGRESSION] BEGIN: regression tests from the TAM audit
+%% Source: ~/Project/pspm_tam/PsPM/test/pspm_tam_regression_test.m
+%% Everything between BEGIN and END below belongs to the regression tests.
+%% ========================================================================
+
+%% [REGRESSION] Properties: temporary working folder per test
+properties
+    workdir
+end
+
+%% [REGRESSION] Test parameters (invalid windows/baselines, gamma functions)
+properties (TestParameter)
+    badWindow = {0, -1, NaN, Inf, [1 2], 1i};
+    badBaseline = {NaN, Inf, [0 1], 1i};
+    gammaFunction = {@pspm_bf_ldrf_gm, @pspm_bf_lcrf_gm};
+end
+
+%% [REGRESSION] Setup: temp folder + restore warning state (runs for every test)
+methods (TestMethodSetup)
+    function setup(testCase)
+        testCase.workdir = tempname;
+        mkdir(testCase.workdir);
+        testCase.addTeardown(@() rmdir(testCase.workdir, 's'));
+        previousWarnings = warning;
+        testCase.addTeardown(@() warning(previousWarnings));
+    end
+end
+
+%% [REGRESSION] Tests from the TAM audit (bugs B01-B21)
+% Adapted to current TAM output:
+%   - recoverAmplitudeFromIndependentLeastSquares: fit.exitflag is numeric, not a cell
+%   - failedOptimizationIsSavedAndMarked: failed fits are saved with fit.status = failed
+methods (Test)
+    function noInputReturnsFailure(testCase)
+        [sts, out] = testCase.verifyWarning(@() pspm_tam(), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+        testCase.verifyEmpty(fieldnames(out));
+    end
+    function invalidModelReturnsFailure(testCase)
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(42), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function rejectInvalidWindow(testCase, badWindow)
+        [model, options] = testCase.fixture;
+        model.window = badWindow;
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function rejectInvalidBaseline(testCase, badBaseline)
+        [model, options] = testCase.fixture;
+        model.baseline = badBaseline;
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function rejectMissingTimeunits(testCase)
+        [model, options] = testCase.fixture;
+        model = rmfield(model, 'timeunits');
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function rejectUnsupportedTimeunits(testCase)
+        [model, options] = testCase.fixture;
+        model.timeunits = 'minutes';
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function customInputHandleWithoutBasis(testCase)
+        [model, options] = testCase.fixture;
+        model.if = struct('fhandle', @pspm_bf_ldrf_gm, ...
+            'args', [0 2.76 .09 .31], 'lb', [0 .1 .01 0], 'ub', [0 10 2 10]);
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyTrue(all(isfinite(out.fit.Y{1})));
+    end
+    function customFunctionNames(testCase)
+        [model, options] = testCase.fixture;
+        model.if = struct('fhandle', 'pspm_bf_ldrf_gm', ...
+            'args', [0 2.76 .09 .31], 'lb', [0 .1 .01 0], 'ub', [0 10 2 10]);
+        model.bf = struct('fhandle', 'pspm_bf_ldrf_gm', 'args', [.2 2.4 .29 .77]);
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifySize(out.fit.Y{1}, [50 1]);
+    end
+    function referenceConditionFromTimingFile(testCase)
+        [model, options] = testCase.fixture;
+        timing = model.timing;
+        timing.names{2} = 'B'; timing.onsets{2} = [5 15];
+        timingfile = fullfile(testCase.workdir, 'timing.mat');
+        save(timingfile, '-struct', 'timing');
+        model.timing = timingfile; model.std_exp_cond = 'A';
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.data.std_exp_cond.ind, 1);
+    end
+    function rejectFractionalReferenceIndex(testCase)
+        [model, options] = testCase.fixture;
+        model.timing.names{2} = 'B'; model.timing.onsets{2} = [5 15];
+        model.std_exp_cond = 1.5;
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function defaultMarkerChannel(testCase)
+        [model, options] = testCase.fixture;
+        model.timeunits = 'markers'; model.timing.onsets = {[1 2 3]};
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifySize(out.data.Y{1}, [50 1]);
+    end
+    function sampleAndSecondUnitsAgree(testCase)
+        [model, options] = testCase.fixture;
+        [~, seconds] = pspm_tam(model, options);
+        model.timeunits = 'samples'; model.window = 50;
+        model.timing.onsets = {model.timing.onsets{1}*10+1};
+        [sts, samples] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(samples.data.Y, seconds.data.Y, 'AbsTol', 1e-12);
+        testCase.verifyEqual(samples.fit.args, seconds.fit.args, 'AbsTol', 1e-8);
+        testCase.verifyEqual(samples.infos.duration, 5);
+    end
+    function sampleWindowBaselineInSeconds(testCase)
+        [model, options, response] = testCase.fixture;
+        model.timeunits = 'samples'; model.window = 50; model.baseline = .2;
+        model.timing.onsets = {model.timing.onsets{1}*10+1};
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.data.Y{1}, response-response(3), 'AbsTol', 1e-12);
+    end
+    function conditionsInLaterSessionsAreIncluded(testCase)
+        [model, options, response] = testCase.fixture;
+        model.datafile = {model.datafile, model.datafile};
+        timingA = model.timing; timingB = timingA; timingB.names = {'B'};
+        model.timing = {timingA, timingB};
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.names, {'A','B'});
+        testCase.verifyEqual(out.data.Y{2}, response-response(1), 'AbsTol', 1e-12);
+    end
+    function perSessionChannelSelection(testCase)
+        [model, options] = testCase.fixture;
+        model.datafile = {model.datafile, model.datafile};
+        model.timing = {model.timing, model.timing};
+        model.channel = {1, 1};
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.data.sr, {10,10});
+    end
+    function emptyConditionRejected(testCase)
+        [model, options] = testCase.fixture;
+        model.timing.onsets = {[]};
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+        testCase.verifyFalse(isfile(model.modelfile));
+    end
+    function allMissingRejected(testCase)
+        [model, options] = testCase.fixture;
+        testCase.replaceData(model.datafile, @(y) NaN(size(y)));
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function infinityRejected(testCase)
+        [model, options] = testCase.fixture;
+        testCase.replaceData(model.datafile, @(y) y+Inf);
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function constantNormalizationRejected(testCase)
+        [model, options] = testCase.fixture;
+        model.norm = 1;
+        testCase.replaceData(model.datafile, @(y) ones(size(y)));
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function missingEpochsAreUsed(testCase)
+        [model, options, response] = testCase.fixture;
+        input = load(model.datafile);
+        input.data{1}.data(101:150) = 100*response;
+        save(model.datafile, '-struct', 'input');
+        model.missing = [10 15]; % missing epochs are half-open [onset, offset)
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.data.Y{1}, response-response(1), 'AbsTol', 1e-10);
+    end
+    function remainingNaNsAreExcludedFromFit(testCase)
+        [model, options] = testCase.fixture;
+        input = load(model.datafile);
+        input.data{1}.data([110 210 310]) = NaN;
+        save(model.datafile, '-struct', 'input');
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyTrue(isnan(out.data.Y{1}(10)));
+        testCase.verifyTrue(all(isfinite(out.fit.Y{1})));
+        testCase.verifyTrue(isfinite(out.fit.rss{1}));
+    end
+    function zeroPeakNormalizationRejected(testCase)
+        [model, options] = testCase.fixture;
+        model.norm_max = 1;
+        testCase.replaceData(model.datafile, @(y) zeros(size(y)));
+        [sts, ~] = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:invalid_input');
+        testCase.verifyEqual(sts, -1);
+    end
+    function peakNormalizationScalesDispersion(testCase)
+        [model, options, response] = testCase.fixture;
+        input = load(model.datafile);
+        input.data{1}.data(101:150) = response;
+        input.data{1}.data(201:250) = 2*response;
+        input.data{1}.data(301:350) = 3*response;
+        save(model.datafile, '-struct', 'input');
+        [~, raw] = pspm_tam(model, options);
+        model.norm_max = 1;
+        [sts, normalized] = pspm_tam(model, options);
+        peak = max(raw.data.Y{1});
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(normalized.data.std{1}, raw.data.std{1}/peak, 'AbsTol', 1e-12);
+        testCase.verifyEqual(normalized.data.sem{1}, raw.data.sem{1}/peak, 'AbsTol', 1e-12);
+    end
+    function columnFunctionOutput(testCase)
+        [model, options] = testCase.fixture;
+        model.bf = struct('fhandle', @(p) pspm_bf_ldrf_gm(p).', 'args', [.2 2.4 .29 .77]);
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifySize(out.fit.Y{1}, [50 1]);
+        testCase.verifyTrue(isfinite(out.fit.rss{1}));
+    end
+    function nonintegerResamplingUsesUniformTime(testCase)
+        [model, options] = testCase.fixture;
+        model.filter.down = 7;
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(diff(out.data.X{1}), ones(34,1)/7, 'AbsTol', 1e-12);
+    end
+    function warningConfigurationPreserved(testCase)
+        [model, options] = testCase.fixture;
+        warning('off', 'MATLAB:nearlySingularMatrix');
+        before = warning;
+        pspm_tam(model, options);
+        testCase.verifyEqual(warning, before);
+    end
+    function constrictionDefaultIsUsable(testCase)
+        [model, options] = testCase.fixture;
+        model.modelspec = 'constriction';
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyTrue(all(isfinite(out.fit.Y{1})));
+    end
+    function fractionalGammaOffsetHasConsistentLength(testCase, gammaFunction)
+        [y, x] = gammaFunction([.1 5 .25 2.4 .29 .77]);
+        testCase.verifySize(y, [1 50]);
+        testCase.verifySize(x, [1 50]);
+        testCase.verifyTrue(all(isfinite(y)));
+    end
+    function gammaMatchesPaperEquation(testCase, gammaFunction)
+        [y, ~] = gammaFunction([.01 5 .2 2.4 .29 .77]);
+        u = (.01:.01:4.8);
+        expected = [zeros(1,20), .77*u.^(2.4-1).*exp(-u/.29)/(gamma(2.4)*.29^2.4)];
+        testCase.verifyEqual(y, expected, 'AbsTol', 1e-12);
+    end
+    function knownConvolutionAndSaveReload(testCase)
+        [model, options] = testCase.fixture;
+        p = [0 3 .1 .05];
+        response = conv(pspm_bf_ldrf_gm([.1 5 p]), pspm_bf_ldrf_gm([.1 5 .2 2.4 .29 .77]));
+        response = response(1:50).';
+        input = load(model.datafile);
+        for start = [101 201 301], input.data{1}.data(start:start+49) = response; end
+        save(model.datafile, '-struct', 'input');
+        model.if = struct('fhandle','pspm_bf_ldrf_gm','args',p,'lb',p,'ub',p);
+        [sts, out] = pspm_tam(model, options);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyEqual(out.fit.Y{1}, response, 'AbsTol', 1e-12);
+        testCase.verifyEqual(out.fit.args{1}, p, 'AbsTol', 1e-12);
+        [loadSts, loaded, type] = pspm_load1(model.modelfile, 'all');
+        testCase.verifyEqual(loadSts, 1); testCase.verifyEqual(type, 'tam');
+        testCase.verifyEqual(loaded.fit, out.fit);
+    end
+    function recoverAmplitudeFromIndependentLeastSquares(testCase)
+        [model, options] = testCase.fixture;
+        u = (.1:.1:5);
+        input = u.^2.*exp(-u/.1)/(gamma(3)*.1^3);
+        v = (.1:.1:4.8);
+        basis = [0 0 .77*v.^1.4.*exp(-v/.29)/(gamma(2.4)*.29^2.4)];
+        q = conv(input,basis).';
+        target = .05*q(1:50);
+        file = load(model.datafile);
+        for start = [101 201 301], file.data{1}.data(start:start+49) = target; end
+        save(model.datafile, '-struct', 'file');
+        model.if = struct('fhandle',@(p) p(end)*input,'args',.03,'lb',0,'ub',1);
+        expected = (q(1:50)'*target)/(q'*q);
+        [sts, out] = pspm_tam(model,options);
+        testCase.verifyEqual(sts,1);
+        testCase.verifyEqual(out.fit.args{1},expected,'AbsTol',1e-6);
+        testCase.verifyGreaterThan(out.fit.exitflag(1),0);
+        testCase.verifyEqual(out.fit.rss{1},sum(([target;zeros(49,1)]-q*expected).^2),'AbsTol',1e-8);
+    end
+    function failedOptimizationIsSavedAndMarked(testCase)
+        [model, options] = testCase.fixture;
+        model.window = 10;
+        testCase.replaceData(model.datafile,@(y) zeros(size(y)));
+        model.if = struct('fhandle',@pspm_tam_test.rosenbrockInput, ...
+            'args',repmat([-1.2 1],1,20),'lb',-Inf(1,40),'ub',Inf(1,40));
+        model.bf = struct('fhandle',@(p) [1 zeros(1,round(p(2)/p(1))-1)],'args',[]);
+        [sts, out] = testCase.verifyWarning(@() pspm_tam(model,options),'ID:fmincon');
+        testCase.verifyEqual(sts, 1);                          % result file is written
+        testCase.verifyTrue(isfile(model.modelfile));
+        testCase.verifyEqual(out.fit.status, 'failed');        % but marked as failed
+        testCase.verifyFalse(out.fit.converged(1));
+        testCase.verifyLessThanOrEqual(out.fit.exitflag(1), 0);
+        testCase.verifyTrue(all(isnan(out.fit.Y{1})));           % no fake fit values
+        testCase.verifyTrue(all(isnan(out.fit.args{1})));
+        saved = load(model.modelfile);                          % status survives saving
+        testCase.verifyEqual(saved.tam.fit.status, 'failed');
+    end
+    function mixedSampleRatesAgreeAfterResampling(testCase)
+        [model, options] = testCase.fixture;
+        file = load(model.datafile);
+        file.data{1}.data = repelem(file.data{1}.data,2);
+        file.data{1}.header.sr = 20;
+        secondfile=fullfile(testCase.workdir,'second.mat'); save(secondfile,'-struct','file');
+        model.datafile={secondfile,model.datafile};
+        model.timing={model.timing,model.timing};
+        [sts,out]=pspm_tam(model,options);
+        testCase.verifyEqual(sts,1);
+        testCase.verifyEqual(out.input.sr,{20 10});
+        testCase.verifyEqual(out.data.sr,{10 10});
+        testCase.verifySize(out.data.Y{1},[50 1]);
+    end
+    function baselineBeyondSampleWindowRejected(testCase)
+        [model, options] = testCase.fixture;
+        model.timeunits='samples'; model.window=50; model.baseline=5;
+        [sts,~]=testCase.verifyWarning(@() pspm_tam(model,options),'ID:invalid_input');
+        testCase.verifyEqual(sts,-1);
+    end
+    function partialLastTrialUsesObservedValues(testCase)
+        [model, options] = testCase.fixture;
+        model.timing.onsets={[38]};
+        [sts,out]=pspm_tam(model,options);
+        testCase.verifyEqual(sts,1);
+        testCase.verifyTrue(all(isnan(out.data.Y{1}(21:end))));
+        testCase.verifyTrue(isfinite(out.fit.rss{1}));
+    end
+    function repeatFitsAreDeterministic(testCase)
+        [model,options]=testCase.fixture;
+        [~,first]=pspm_tam(model,options); [~,second]=pspm_tam(model,options);
+        testCase.verifyEqual(first.fit,second.fit);
+    end
+    function segmentSemUsesObservedTrialCount(testCase)
+        timing=struct('names',{{'A'}},'onsets',{{[0 2 4]}});
+        [sts,out]=pspm_extract_segments('data',[1;3;NaN;NaN;2;4],1,timing,struct('length',2));
+        testCase.verifyEqual(sts,1);
+        testCase.verifyEqual(out.segments{1}.sem,[.5 .5],'AbsTol',1e-12);
+    end
+    function tamSemUsesObservedTrialCount(testCase)
+        [model,options,response]=testCase.fixture;
+        input=load(model.datafile);
+        input.data{1}.data(301:350)=3*response;
+        save(model.datafile,'-struct','input');
+        model.missing=[20 25];
+        [sts,out]=pspm_tam(model,options);
+        testCase.verifyEqual(sts,1);
+        testCase.verifyEqual(out.data.sem{1},response,'AbsTol',1e-12);
+    end
+    function wrongModalityRejected(testCase)
+        [model,options]=testCase.fixture;
+        input=load(model.datafile);input.data{1}.header.chantype='scr';
+        save(model.datafile,'-struct','input'); model.channel=1;
+        [sts,~]=testCase.verifyWarning(@() pspm_tam(model,options),'ID:unexpected_channeltype');
+        testCase.verifyEqual(sts,-1);
+        testCase.verifyFalse(isfile(model.modelfile));
+    end
+    function wrongMarkerChannelRejected(testCase)
+        [model,options]=testCase.fixture;
+        model.timeunits='markers'; model.timing.onsets={1:3}; options.marker_chan=1;
+        [sts,~]=testCase.verifyWarning(@() pspm_tam(model,options),'ID:unexpected_channeltype');
+        testCase.verifyEqual(sts,-1);
+        testCase.verifyFalse(isfile(model.modelfile));
+    end
+end
+
+%% [REGRESSION] Static helper (input function that makes fmincon fail; must stay public)
+methods (Static)
+    function y=rosenbrockInput(p)
+        x=p(3:end);
+        y=[10*(x(2:end)-x(1:end-1).^2),1-x(1:end-1)];
+        y=[y zeros(1,round(p(2)/p(1))-numel(y))];
+    end
+end
+
+%% [REGRESSION] Private helpers (fixture, replaceData)
+methods (Access = private)
+    function [model, options, response] = fixture(testCase)
+        sr = 10; t = (0:49)'/sr;
+        response = exp(-((t-2).^2)/(2*.5^2));
+        data = {struct('header',struct('chantype','pupil','sr',sr,'units','mm'), 'data',zeros(400,1)), ...
+            struct('header',struct('chantype','marker','sr',1,'units','events'), 'data',[10;20;30])};
+        for start = [101 201 301], data{1}.data(start:start+49) = response; end
+        infos = struct('duration',40,'durationinfo','seconds','source',struct());
+        filename = fullfile(testCase.workdir, 'input.mat'); save(filename,'data','infos');
+        model = struct('datafile',filename,'modelfile',fullfile(testCase.workdir,'model.mat'), ...
+            'timing',struct('names',{{'A'}},'onsets',{{[10 20 30]}}), ...
+            'window',5,'timeunits','seconds','norm',0);
+        model.filter = struct('lpfreq','none','lporder',1,'hpfreq','none', ...
+            'hporder',1,'down','none','direction','bi');
+        options = struct('overwrite',1);
+    end
+    function replaceData(~, filename, f)
+        input = load(filename); input.data{1}.data = f(input.data{1}.data);
+        save(filename, '-struct', 'input');
+    end
+end
+
+%% ========================================================================
+%% [REGRESSION] END
+%% ========================================================================
+
 end
