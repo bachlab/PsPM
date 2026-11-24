@@ -55,7 +55,7 @@ if td > n
   warning('ID:invalid_input', 'Time resolution is larger than the duration of the function.'); return;
 elseif td == 0
   warning('ID:invalid_input', 'Time resolution must be larger than 0.'); return;
-elseif offset <= 0
+elseif offset < 0
   warning('ID:invalid_input', 'Offset has to be a positive.'); return;
 elseif n <= 0
   warning('ID:invalid_input', 'Duration has to be a number larger then 0.'); return;
