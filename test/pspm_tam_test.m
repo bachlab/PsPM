@@ -1143,6 +1143,12 @@ methods (Test)
         testCase.verifyEqual(sts,-1);
         testCase.verifyFalse(isfile(model.modelfile));
     end
+    function failedFitsAreSummarizedInWarning(testCase)
+        [model, options] = testCase.fixture;
+        model.if = struct('fhandle', @(p) [1 2]*[3 4], 'args', 1, 'lb', 0, 'ub', 2);   % fit cannot succeed
+        sts = testCase.verifyWarning(@() pspm_tam(model, options), 'ID:tam_fits_failed');
+        testCase.verifyEqual(sts, 1);                    % result is still saved
+    end
     function wrongMarkerChannelRejected(testCase)
         [model,options]=testCase.fixture;
         model.timeunits='markers'; model.timing.onsets={1:3}; options.marker_chan=1;

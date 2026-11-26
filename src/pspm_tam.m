@@ -658,6 +658,8 @@ tam.modality      = model.modality;
 
 tam.names         = timing{1}.names(:).';
 
+
+
 % Saving structure
 savedata = struct('tam', tam);
 [sts, ~ , ~ ] = pspm_load1(model.modelfile, 'save', savedata, options);
@@ -681,6 +683,12 @@ for c = 1:numel(tam.names)
             fprintf('    %s\n', strtrim(tam.fit.output{c}.message));
         end
     end
+end
+% 
+failed_names = tam.names(~tam.fit.converged);
+if ~isempty(failed_names)
+    warning('ID:tam_fits_failed', '%d of %d TAM fits failed (%s). Check tam.fit.status and tam.fit.output.', ...
+        numel(failed_names), numel(tam.names), strjoin(failed_names(:)', ', '));
 end
 
 fprintf('Results saved to: %s\n', tam.modelfile);
