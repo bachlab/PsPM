@@ -133,6 +133,10 @@ end
 tam = struct();
 sts = -1;
 
+if ~exist('fmincon', 'file')
+    warning('ID:missing_toolbox', 'pspm_tam requires the Optimization Toolbox (fmincon).'); return;
+end
+
 % %% tmp filter check for testing
 % 
 % if isfield(model, 'filter')
