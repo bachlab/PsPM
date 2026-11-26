@@ -12,7 +12,7 @@ function [sts, tam] = pspm_tam(model, options)
 %   ├─────.timing:  a multiple condition file name (single session) OR
 %   │               a cell array of multiple condition file names OR
 %   │               a struct (single session) with fields .names, .onsets,
-%   │               and (optional) duration OR
+%   │               and (optional) .durations OR
 %   │               a cell array of struct OR
 %   │               a struct with fields 'markerinfos', 'markervalues',
 %   │               'names' OR
@@ -24,8 +24,8 @@ function [sts, tam] = pspm_tam(model, options)
 %   │               For model.timeunits == 'markers', the unit of the window
 %   │               should be specified in 'seconds'.
 %   ├──.modelspec:  [optional] 'dilation' (default); specify the model to be used.
-%   │               See pspm_init, defaults.tam() which modelspecs are possible
-%   │               with glm.
+%   │               See pspm_init, defaults.tam() for the modelspecs that are
+%   │               available for TAM.
 %   ├───.modality:  [optional] specify the data modality to be processed. By
 %   │               default, this is determined automatically from "modelspec"
 %   ├─────────.bf:  [optional] basis function/basis set with required subfields (see below)
@@ -36,9 +36,9 @@ function [sts, tam] = pspm_tam(model, options)
 %   │               A single-entry cell array applies to all sessions.
 %   │               Examples: 2, 'pupil', {2}, {2, 4}, {'pupil', 4}.
 %   │               DEFAULT: 'pupil', using PsPM's pupil channel selection.
-%   ├───────.norm:  [optional] allows to specify whether data should be zscored or not 
-%   │               per-session! (!!!!!!))!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!)
-%   │               DEFAULT: 1
+%   ├───────.norm:  [optional] z-score the data of each session before
+%   │               segments are extracted (as in Korn & Bach, 2016).
+%   │               DEFAULT: 0
 %   ├─────.filter:  [optional] filter settings; modality specific default
 %   ├───.baseline:  [optional] allows to specify a baseline in 'seconds' which is
 %   │               applied to the data before fitting the model. It has to
@@ -50,18 +50,21 @@ function [sts, tam] = pspm_tam(model, options)
 %   │               if specified this experimental condition will be
 %   │               subtracted from all the other conditions.
 %   │               DEFAULT: 'none'
-%   └───.norm_max:  [optional] set the first peak at 1 before model fitting.
-%                   DEFAULT: 0 (not normalize)
+%   └───.norm_max:  [optional] divide the trial-averaged curve and its SD/SEM by
+%                   its positive global maximum before fitting. Note: this is
+%                   applied after averaging; Abivardi et al. (2023) instead
+%                   peak-normalised each session's time series before
+%                   averaging. DEFAULT: 0
 %   ┌────model.bf
 %   ├────.fhandle:  function handle or string
 %   └───────.args:  arguments; the first two arguments (time resolution and duration)
-%                   will be added by pspm_pupil_model.
+%                   will be added by pspm_tam.
 %                   DEFAULT: specified by the modality
 %   ┌────model.if
 %   ├────.fhandle:  function handle or string
-%   ├────────.arg:  initial arguments, numeric array
-%   ├─────────.lb:  lower bounds, numeric array of the same size as .arg
-%   └─────────.ub:  upper bounds, numeric array of the same size as .arg
+%   ├───────.args:  initial arguments, numeric array
+%   ├─────────.lb:  lower bounds, numeric array of the same size as .args
+%   └─────────.ub:  upper bounds, numeric array of the same size as .args
 %   ┌─────options
 %   ├.marker_chan:  [optional] marker channel selection; used only when
 %   │               model.timeunits is 'markers'.
@@ -77,7 +80,10 @@ function [sts, tam] = pspm_tam(model, options)
 % ● Outputs
 %   * sts: sts = 1 indicates successful saving, including partial or failed fits.
 %          Check tam.fit.converged and tam.fit.status for optimization success.
-%   * tam: a structure 'tam' which is also written to file
+%   * tam: a structure 'tam' which is also written to file.
+%          tam.data.std and tam.data.sem are descriptive only and are not
+%          used for fitting: sessions are averaged with equal weight, and with
+%          std_exp_cond the reference SD/SEM is added linearly (conservative).
 % ● References
 %   [1] Model development:
 %       Korn CW & Bach DR (2016). A solid frame for the window on cognition:
@@ -116,7 +122,7 @@ function [sts, tam] = pspm_tam(model, options)
 %    e.g. produce a simple multiple condition file by typing
 %      names = {'condition a', 'condition b'};
 %      onsets = {[1 2 3], [4 5 6]};
-%      save('testfilcircle_degreee', 'names', 'onsets');
+%      save('testfile', 'names', 'onsets');
 
 
 %% Initialise
@@ -261,21 +267,11 @@ if n_file > 1 && any(diff(sr) ~= 0)    % not any(diff(sr) > 0)
      (isnumeric(model.filter.down) && model.filter.down > min(sr))                % if filter.down is less than the minimal sr
     
       model.filter.down = min(sr);
-    fprintf('\nSampling rate differs between sessions. Data will be downsampled.\n') % when and where?
+    fprintf('\nSampling rate differs between sessions. Data will be downsampled.\n')
   end
 else
   fprintf('\n');
 end
-
-%%  Zscoring the data ->  will be done by pspm_extract_segments persession!!! check again?
-% if model.norm
-%   fprintf('Zscoring ...\n')
-%   n_file = numel(model.datafile);
-%   for iFile = 1:n_file
-%     % NANZSCORE found in src/ext/VBA/stats&plots
-%     [y{iFile},~,~] = nanzscore(y{iFile}); %nannorm??? -> nanzscore??
-%   end
-% end
 
 %%  Extracting segments
 fprintf('Extracting segments ...\n')
@@ -338,7 +334,7 @@ for k=1:n_file
 
       [lsts, s] = pspm_extract_segments('data', y{k}, sr(k), file_timing, fileopt);
   else
-      [lsts, s] = pspm_extract_segments('data', y{k}, sr(k), timing{k}, extrsgopt); % does it get znormed proparly?
+      [lsts, s] = pspm_extract_segments('data', y{k}, sr(k), timing{k}, extrsgopt);
   end
 
   % Check that every onset lies inside the recording of this session.
@@ -356,17 +352,17 @@ for k=1:n_file
 
 
   condition_names = timing{1}.names; % all conditions need to be in the first timing file 
-  % maybe we should find all uniqe conditions in all timing files  !!!!
+  % pspm_get_timing merges condition names across sessions, so timing{1}.names lists all conditions.
   for i=1:n_exp_cond
 
     cond_ind = find(strcmpi(condition_names{i}, timing{k}.names), 1); % condition index
     if isempty(cond_ind); segm{k,i} = []; continue; end  % Skip conditions not found in this session.
     if isempty(s.segments{cond_ind}.data);  segm{k,i} = []; continue; end % Skip conditions without extracted trials.
 
-    tmp_data.mean = s.segments{cond_ind}.mean;  % why not eg 50x1 
-    tmp_data.std = s.segments{cond_ind}.std;    % why not eg 50x1
-    tmp_data.sem = s.segments{cond_ind}.sem;    % why not eg 50x1
-    tmp_data.t = s.segments{cond_ind}.t;        % 
+    tmp_data.mean = s.segments{cond_ind}.mean;
+    tmp_data.std = s.segments{cond_ind}.std;
+    tmp_data.sem = s.segments{cond_ind}.sem;
+    tmp_data.t = s.segments{cond_ind}.t; 
     % a cell array of struct and of size (n_file x n_exp_cond) where each
     % line correspond to a given file and each column to an
     % experimental condition
@@ -418,13 +414,8 @@ if any(abs(new_sr - new_sr(1)) > 1e-10)
     warning('ID:invalid_input', 'Sessions must have a common effective sample rate.');
     return;
 end
+
 sr = new_sr; 
-
-% % changing the sampling rate
-% if isnumeric(model.filter.down)
-%     sr = model.filter.down * ones(size(new_sr)); % needs to be tested why not the values of prepdata?
-% end
-
 clear new_sr
 
 %% Determining mean values
@@ -438,8 +429,6 @@ if ~isempty(std_exp_cond) % oddball in paper
   valid_sessions = ~cellfun( @isempty, segm(:,std_exp_cond.ind));
   tmp_data = [segm{valid_sessions,std_exp_cond.ind}];
  
-  % tmp_data = [segm{:,std_exp_cond.ind}];
-
   std_exp_cond.data = mean([tmp_data.mean],2, 'omitnan');
   std_exp_cond.std =  mean([tmp_data.std],2, 'omitnan');
   std_exp_cond.sem =  mean([tmp_data.sem],2, 'omitnan');
@@ -460,8 +449,8 @@ for i=1:n_exp_cond
   % Subtracting the standard experimental condition % oddball in paper
   if ~isempty(std_exp_cond) && i~=std_exp_cond.ind 
     tmp_data_new.data = tmp_data_new.data - std_exp_cond.data;
-    tmp_data_new.std = tmp_data_new.std + std_exp_cond.std;      % the error adds up
-    tmp_data_new.sem = tmp_data_new.sem + std_exp_cond.sem;      % the error adds up
+    tmp_data_new.std = tmp_data_new.std + std_exp_cond.std;      % SD/SEM added linearly (conservative, see help)
+    tmp_data_new.sem = tmp_data_new.sem + std_exp_cond.sem;      % SD/SEM added linearly (conservative, see help)
   end
 
   % Baselining data
@@ -470,14 +459,6 @@ for i=1:n_exp_cond
   end
   tmp_data_new.data = tmp_data_new.data - tmp_data_new.data(baseline_index);
 
-  % % Dividing by the max value
-  % if model.norm_max 
-  %   [tmp_max,tmp_max_ind] = max(tmp_data_new.data); % this does not give us FIRST PEAK but the highest value !!!
-  %   % maybe add     if tmp_max == 0 
-  %   tmp_data_new.data = tmp_data_new.data/tmp_max;
-  %   tmp_data_new.std = tmp_data_new.std + tmp_data_new.std(tmp_max_ind); % the error adds up . why not /abs(tmp_max)
-  %   tmp_data_new.sem = tmp_data_new.sem + tmp_data_new.sem(tmp_max_ind); % the error adds up . why not /abs(tmp_max)
-  % end
   % Normalize the curve and dispersion by the positive maximum.
   if model.norm_max
       tmp_max = max(tmp_data_new.data, [], 'omitnan');
@@ -485,8 +466,8 @@ for i=1:n_exp_cond
       if ~isfinite(tmp_max) || tmp_max <= 0; warning('ID:invalid_input', 'Peak normalization requires a finite positive maximum.'); return; end
 
       tmp_data_new.data = tmp_data_new.data / tmp_max;
-      tmp_data_new.std = tmp_data_new.std / abs(tmp_max);   %   tmp_data_new.std = tmp_data_new.std + tmp_data_new.std(tmp_max_ind); % the error adds up . why not /abs(tmp_max)
-      tmp_data_new.sem = tmp_data_new.sem / abs(tmp_max);   %   tmp_data_new.sem = tmp_data_new.sem + tmp_data_new.sem(tmp_max_ind); % the error adds up . why not /abs(tmp_max)
+      tmp_data_new.std = tmp_data_new.std / abs(tmp_max);
+      tmp_data_new.sem = tmp_data_new.sem / abs(tmp_max);
 
   end
 
@@ -532,7 +513,7 @@ for i=1:n_exp_cond
           fmincon(RSS, model.if.args, [], [], [], [], model.if.lb, model.if.ub, [], optimizer_options);
   catch fit_error
       % A runtime error (e.g. in the input function) is treated as a failed fit.
-      warning('ID:tam_fit_error', 'Fit for condition "%s" raised an error: %s', condition_names{i}, fit_error.message); % lb ub for opt. why not Nelder–Mead / fminsearch.!!?? like in the paper?
+      warning('ID:tam_fit_error', 'Fit for condition "%s" raised an error: %s', condition_names{i}, fit_error.message);
       fitted{1,i}.optargs = NaN(size(model.if.args));
       fitted{1,i}.fval = NaN;
       fsts = NaN;                                          % no exitflag

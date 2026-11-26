@@ -425,7 +425,7 @@ if strcmpi(modeltype, 'tam')
     end
     if any(model.if.lb > model.if.ub) || any(model.if.lb > model.if.args)    || any(model.if.args > model.if.ub)   
       warning('ID:invalid_input',['Input function''s parameters are inconsistent.',...
-        ' They must respect: model.if.lb <= model.if.arg <= model.if.ub.']); return;
+        ' They must respect: model.if.lb <= model.if.args <= model.if.ub.']); return;
     end
   end
   model.if.args = model.if.args(:).';
