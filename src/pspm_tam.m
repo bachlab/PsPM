@@ -137,17 +137,6 @@ if ~exist('fmincon', 'file')
     warning('ID:missing_toolbox', 'pspm_tam requires the Optimization Toolbox (fmincon).'); return;
 end
 
-% %% tmp filter check for testing
-% 
-% if isfield(model, 'filter')
-%     disp('Filter passed from batch:')
-%     disp(model.filter)
-% else
-%     disp('Using default TAM filter:')
-%     global settings
-%     disp(settings.tam(strcmpi({settings.tam.modelspec}, model.modelspec)).filter)
-% end
-
 %% 2 Check input
 % 2.1 check missing input --
 if nargin < 1; errmsg = 'Nothing to do.'; warning('ID:invalid_input', errmsg); return
@@ -266,7 +255,7 @@ end
 
 
 % Checking if the sampling rate is the same for all samples.
-if n_file > 1 && any(diff(sr) ~= 0)    % not any(diff(sr) > 0) 
+if n_file > 1 && any(diff(sr) ~= 0) 
   if (ischar(model.filter.down) && strcmpi(model.filter.down, 'none'))  || ...    % if filter.down is none         
      (isnumeric(model.filter.down) && model.filter.down > min(sr))                % if filter.down is less than the minimal sr
     
@@ -384,7 +373,7 @@ if any(sessions_per_condition == 0); warning('ID:invalid_input', 'Each condition
 %% Downsample the data
 % if a filter was specified or if the data differ in sr
 
-fprintf('Filtering ...\n') % maybe only if there is a filtering?
+fprintf('Filtering ...\n')
 
 
 fields = {'mean', 'std', 'sem'};
@@ -442,7 +431,6 @@ for i=1:n_exp_cond
   
   valid_sessions = ~cellfun(@isempty, segm(:,i));
 
-  % tmp_data = [segm{:,i}];
   tmp_data = [segm{valid_sessions,i}];
 
   tmp_data_new.data = mean([tmp_data.mean],2, 'omitnan');
@@ -510,7 +498,7 @@ for i=1:n_exp_cond
 
 
   % Suppress optimizer progress output without changing warning settings.
-  optimizer_options = optimset('Display', 'off'); % could be added to the options ?
+  optimizer_options = optimset('Display', 'off');
 
   try
       [fitted{1,i}.optargs, fitted{1,i}.fval, fsts, fmincon_output] = ...
@@ -616,7 +604,7 @@ tam.fit.rss       = {tmp_fitted.fval};
 tam.fit.args      = {tmp_fitted.optargs};
 tam.fit.sr        = num2cell(sr(:).');
 
-% Store optimization diagnostics for each condition. % really needed?
+% Store optimization diagnostics for each condition. 
 % e.g. tam.names
 % {'standard', 'oddball', 'target'}
 tam.fit.converged = [tmp_fitted.converged];
