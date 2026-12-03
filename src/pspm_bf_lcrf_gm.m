@@ -55,8 +55,8 @@ if td > n
   warning('ID:invalid_input', 'Time resolution is larger than the duration of the function.'); return;
 elseif td == 0
   warning('ID:invalid_input', 'Time resolution must be larger than 0.'); return;
-elseif offset <= 0
-  warning('ID:invalid_input', 'Offset has to be a positive.'); return;
+elseif offset < 0
+  warning('ID:invalid_input', 'Offset has to be a nonnegative number.'); return;
 elseif n <= 0
   warning('ID:invalid_input', 'Duration has to be a number larger then 0.'); return;
 end
@@ -74,12 +74,15 @@ if offset ~= 0
 end
 %% create x axis
 bf_dur = n;
-n_bf = round((bf_dur)/td);
+n_bf = round(bf_dur/td);
+n_offset = min(n_bf, round(offset/td));   % one rounding, used everywhere
+x1 = linspace(0, offset, n_offset);
+x2 = linspace(offset+td, bf_dur, n_bf - n_offset);
+x = [x1, x2];                             % same convention, always n_bf long
+%% apply gamma function on the sample grid t = (1:n_bf)*td
+t = (1:n_bf) * td;
 bs = zeros(1, n_bf);
-x2 = linspace(offset+td,bf_dur,round((bf_dur-offset)/td));
-x1 = linspace(0,offset,offset/td);
-x = [x1, x2];
-%% apply gamma function
+on = t > offset;
 gl = gammaln(a);
-bs(round(offset/td + 1):end) = A * exp(log(x2-offset).*(a-1) - gl - (x2-offset)./b - log(b)*a);
+bs(on) = A * exp(log(t(on)-offset).*(a-1) - gl - (t(on)-offset)./b - log(b)*a);
 return

@@ -76,12 +76,8 @@ classdef pspm_extract_segments_core_test < matlab.unittest.TestCase
           missing = {false(1, 10)};
           segment_length = 3;
 
-          % Capture the command window output, including warnings, during function execution
-          [output, ~] = evalc('pspm_extract_segments_core(data, onsets, segment_length, missing)');
+          this.verifyWarning(@() pspm_extract_segments_core(data, onsets, segment_length, missing), 'pspm_extract_segments_core:InvalidOnset');
 
-          % Check if the specific warning message is in the captured output
-          expectedWarningMsg = 'Onset values must be between 1 and the length of the corresponding data vector.';
-          this.verifyTrue(contains(output, expectedWarningMsg), 'Expected warning for incorrect onsets was not issued.');
       end
 
       function test_empty_input(this)
@@ -102,12 +98,7 @@ classdef pspm_extract_segments_core_test < matlab.unittest.TestCase
           missing = {logical([0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0])}; % Shorter than data
           segment_length = 5;
 
-          % Capture the output and warnings
-          [output, ~] = evalc('pspm_extract_segments_core(data, onsets, segment_length, missing)');
-
-          % Verify that the specific warning message is present in the output
-          expectedWarningMsg = 'The length of the missing data vector must be the same as the corresponding data vector in cell.';
-          this.verifyTrue(contains(output, expectedWarningMsg), 'Expected warning for missing data length mismatch was not issued.');
+          this.verifyWarning(@() pspm_extract_segments_core(data, onsets, segment_length, missing), 'pspm_extract_segments_core:MissingDataLengthMismatch');
       end
 
 
