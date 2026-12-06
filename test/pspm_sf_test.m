@@ -23,7 +23,7 @@ classdef pspm_sf_test < matlab.unittest.TestCase
       c{2}.chantype = 'hb';
       pspm_testdata_gen(c, 100, this.fn);
       if exist('c','var')
-        clear c
+        delete c
       end
       % generate model data
       model.datafile = this.fn;
