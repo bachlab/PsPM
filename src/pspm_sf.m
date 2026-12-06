@@ -205,7 +205,7 @@ for iEpoch = 1:size(epochs, 1)
             case 'seconds'
                 win = pspm_time2index(epochs(iEpoch, :), sr(datatype(k)));
             case 'samples'
-                win = pspm_time2index((epochs(iEpoch, :) - 1) / sr(1), sr(datatype(k)));  % bring it to the right downsample 
+                win = pspm_time2index((epochs(iEpoch, :) - 1) / sr(1), sr(datatype(k)));  % convert 1-based raw-data samples to the index at the method's sampling rate
             case 'markers'
                 win = pspm_time2index(events(epochs(iEpoch, :))', sr(datatype(k)));
             case 'whole'

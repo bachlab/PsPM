@@ -1,90 +1,147 @@
 classdef pspm_sf_test < matlab.unittest.TestCase
   % ● Description
-  % unittest class for the pspm_sf
+  %   Unit tests for pspm_sf and pspm_sf_mp.
+  %   Every test creates its own 100 s data file (SCR + marker channel).
+  %   Fast methods (scl, auc, mp) are used wherever possible.
   % ● Authorship
-  % (C) 2022 Teddy
-  properties(Constant)
-    fn = 'sf_test.mat';
-  end
+  %   (C) 2022 Teddy, rewritten 2026
+
   properties
-    modelfiles = {};
-    defaults;
+    datafile
+    modelfile
+    sr
+    marker_times
   end
-  methods(TestClassSetup)
-    %% generate test data
-    % these operations are from pspm_load1_test
-    function generate_testdata(this)
-      % obtain presettings
-      global settings;
+
+  methods (TestMethodSetup)
+    function create_data(this)
+      global settings
       if isempty(settings), pspm_init; end
-      this.defaults = settings;
-      % generate aquisition data
-      c{1}.chantype = 'scr';
-      c{2}.chantype = 'hb';
-      pspm_testdata_gen(c, 100, this.fn);
-      if exist('c','var')
-        clear c
-      end
-      % generate model data
-      model.datafile = this.fn;
-      model.timeunits = 'seconds';
-      mbn = 'model_sf';
-      model.timing{1} = [10,20; 23,38; 40,70;];
-      model.condition{1}.name = {'a';'b'};
-      model.condition{1}.index = [1;2];
-      model.modelfile = mbn;
-      this.modelfiles{1} = mbn;
-      fh = str2func('pspm_sf');
-      fh(model);
+      this.datafile = [tempname, '.mat'];
+      this.modelfile = [tempname, '.mat'];
+      channels = {struct('chantype', 'scr'), struct('chantype', 'marker')};
+      pspm_testdata_gen(channels, 100, this.datafile);
+      [~, ~, data] = pspm_load_data(this.datafile);
+      this.sr = data{1}.header.sr;
+      this.marker_times = data{2}.data(:);
+      this.addTeardown(@() pspm_sf_test.delete_file(this.datafile));
+      this.addTeardown(@() pspm_sf_test.delete_file(this.modelfile));
     end
   end
-  methods(TestClassTeardown)
-    function remove_testdata(this)
-      % Remove Testdata
+
+  methods (Static)
+    function delete_file(fn)
+      if exist(fn, 'file'), delete(fn); end
     end
   end
+
   methods
-    function basic_function_test(this, f, sts, mdltype)
-      %...
+    function sf = run_sf(this, method, timeunits, timing, missing)
+      % Run pspm_sf on the test file and check that it succeeded.
+      model = struct('datafile', this.datafile, 'modelfile', this.modelfile, 'timeunits', timeunits);
+      model.method = method;
+      model.timing = {timing};
+      if nargin > 4, model.missing = {missing}; end
+      options = struct('dispwin', 0, 'overwrite', 1);
+      [sts, sf] = pspm_sf(model, options);
+      this.verifyEqual(sts, 1);
+    end
+
+    function scr = get_scr(this, seconds)
+      % First seconds of the SCR channel, for calling pspm_sf_mp directly.
+      [~, ~, data] = pspm_load_data(this.datafile);
+      scr = data{1}.data(1:round(seconds * this.sr));
     end
   end
-  methods(Test)
-    function invalid_inputargs(this)
-      %...
+
+  methods (Test)
+    %% pspm_sf
+    function invalid_input(this)
+      this.verifyWarning(@() pspm_sf(), 'ID:invalid_input');
+      model = struct('datafile', this.datafile, 'modelfile', this.modelfile, 'timeunits', 'minutes', 'timing', {{[10 20]}});
+      this.verifyWarning(@() pspm_sf(model), 'ID:invalid_input');
     end
-    function invalid_model_structure_general(this)
-      %...
+
+    function seconds_windows_are_one_based(this)
+      % Time t corresponds to sample round(t * sr) + 1, for raw (scl) and filtered (auc) data.
+      sf = this.run_sf({'scl', 'auc'}, 'seconds', [10 20]);
+      for k = 1:2
+        expected = [10 20] * sf.model{k}(1).sr + 1;
+        this.verifyEqual(sf.model{k}(1).samples, expected);
+      end
+      this.verifyTrue(all(isfinite(sf.stats)));
     end
-    function invalid_model_structure_specific(this)
-      %...
+
+    function samples_give_same_result_as_seconds(this)
+      in_seconds = this.run_sf({'scl', 'auc'}, 'seconds', [10 20; 30 60]);
+      in_samples = this.run_sf({'scl', 'auc'}, 'samples', [10 20; 30 60] * this.sr + 1);
+      this.verifyEqual(in_samples.stats, in_seconds.stats);
+      for k = 1:2
+        this.verifyEqual(in_samples.model{k}(2).samples, in_seconds.model{k}(2).samples);
+      end
     end
-    function test_action_none(this)
-      %...
+
+    function markers_use_marker_times(this)
+      sf = this.run_sf({'scl'}, 'markers', [2 5]);
+      expected = round(this.marker_times([2 5])' * this.sr) + 1;
+      this.verifyEqual(sf.model{1}(1).samples, expected);
     end
-    function test_action_stats(this)
-      %...
+
+    function whole_uses_all_data(this)
+      sf = this.run_sf({'scl'}, 'whole', []);
+      this.verifyEqual(size(sf.stats), [1 1]);
+      this.verifyEqual(sf.model{1}(1).samples, [1 numel(sf.data{1})]);
     end
-    function test_action_cond(this)
-      %...
+
+    function epoch_outside_file_gives_nan(this)
+      % The data file is 100 s long, so the second epoch is invalid.
+      sf = this.run_sf({'scl', 'auc'}, 'seconds', [10 20; 90 120]);
+      this.verifyTrue(all(isfinite(sf.stats(1, :))));
+      this.verifyTrue(all(isnan(sf.stats(2, :))));
     end
-    function test_action_recon(this)
-      %...
+
+    function too_short_epoch_gives_nan(this)
+      sf = this.run_sf({'scl'}, 'seconds', [10 20; 30 30.01]);
+      this.verifyTrue(isfinite(sf.stats(1)));
+      this.verifyTrue(isnan(sf.stats(2)));
     end
-    % run before con in order to create a con field
-    function test_action_savecon(this)
-      %...
+
+    function second_missing_epoch_is_used(this)
+      % Only the second missing epoch (3 s) is longer than options.missingthresh (2 s).
+      % DCM must see it and skip the estimation; before the fix only the first epoch was used.
+      sf = this.run_sf({'dcm'}, 'seconds', [10 25], [12 12.5; 18 21]);
+      this.verifyTrue(isnan(sf.stats));
+      this.verifySubstring(sf.model{1}(1).inv.warning, 'more than');
     end
-    function test_action_con(this)
-      %...
+
+    function mp_gives_result_in_sf(this)
+      % pspm_sf_mp did not return sts = 1 before, so its result was lost.
+      sf = this.run_sf({'mp'}, 'seconds', [10 30]);
+      this.verifyTrue(isfinite(sf.stats));
+      this.verifyNotEmpty(sf.model{1}(1).inv);
     end
-    function test_action_all(this)
-      %...
+
+    %% pspm_sf_mp
+    function mp_uses_default_theta(this)
+      model = struct('scr', this.get_scr(20), 'sr', this.sr);
+      [sts, out] = pspm_sf_mp(model, struct('dispwin', 0));
+      this.verifyEqual(sts, 1);
+      this.verifyEqual(out.theta, pspm_sf_theta);
     end
-    function test_action_save(this)
-      %...
+
+    function mp_uses_custom_theta(this)
+      model = struct('scr', this.get_scr(20), 'sr', this.sr);
+      theta = pspm_sf_theta;
+      theta(2) = 5;
+      [sts, out] = pspm_sf_mp(model, struct('dispwin', 0, 'theta', theta));
+      this.verifyEqual(sts, 1);
+      this.verifyEqual(out.theta, theta);
     end
-    function test_options(this)
-      %...
+
+    function mp_rejects_invalid_theta(this)
+      model = struct('scr', this.get_scr(20), 'sr', this.sr);
+      this.verifyWarning(@() pspm_sf_mp(model, struct('dispwin', 0, 'theta', [1 2 3])), 'ID:invalid_input');
+      this.verifyWarning(@() pspm_sf_mp(model, struct('dispwin', 0, 'theta', [1 2 3 4 NaN])), 'ID:invalid_input');
     end
   end
 end
