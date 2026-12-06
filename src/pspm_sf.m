@@ -178,14 +178,10 @@ if ~strcmpi(data.header.units, 'uS') && any(strcmpi('dcm', method))
 end
 % 3.4 Get missing epochs --
 if ~isempty(model.missing)
-    model.missing_data = cell(1, 2);
-    [~, missing] = pspm_get_timing('missing', model.missing, 'seconds');
-
-    for iType = 1:2
-        model.missing_data{iType} = zeros(size(y{iType})); % for both y{1} and y{2}
-        missing_index = pspm_time2index(missing, sr(iType), numel(y{iType}));
-        for iMiss = 1:size(missing_index, 1);  model.missing_data{iType}(missing_index(iMiss, 1):missing_index(iMiss, 2)) = 1;   end
-    end
+    [~, missing{iFile}] = pspm_get_timing('missing', model.missing, 'seconds');
+    model.missing_data = zeros(size(y{2}));
+    missing_index = pspm_time2index(missing, sr(datatype(k)));
+    model.missing_data((missing_index(:,1)+1):(missing_index(:,2)+1)) = 1;
 else
     missing= [];
 end
@@ -193,7 +189,7 @@ end
 if any(strcmp(model.timeunits, {'marker', 'markers'}))
     [sts, ndata] = pspm_load_channel(model.datafile, options.marker_chan_num, 'marker');
     if sts < 1, return;  end
-    events = ndata.data(:);
+    events{iFile} = ndata.data(:);
 end
 
 for iEpoch = 1:size(epochs, 1)
@@ -203,11 +199,11 @@ for iEpoch = 1:size(epochs, 1)
         fprintf('%s ', method{k});
         switch model.timeunits
             case 'seconds'
-                win = pspm_time2index(epochs(iEpoch, :), sr(datatype(k)));
+                win = round(epochs(iEpoch, :) * sr(datatype(k)));
             case 'samples'
-                win = pspm_time2index((epochs(iEpoch, :) - 1) / sr(1), sr(datatype(k)));  % bring it to the right downsample 
+                win = round(epochs(iEpoch, :) * sr(datatype(k)) / sr(1));
             case 'markers'
-                win = pspm_time2index(events(epochs(iEpoch, :))', sr(datatype(k)));
+                win = round(events{iFile}(epochs(iEpoch, :)) * sr(datatype(k)));
             case 'whole'
                 win = [1 numel(y{datatype(k)})];
         end
@@ -225,34 +221,33 @@ for iEpoch = 1:size(epochs, 1)
             inv_flag = 0;
         end
         % 3.6.1 collect information --
-        sf.model{k}(iEpoch).modeltype  = method{k};
+        sf.model{k}(iEpoch).modeltype = method{k};
         sf.model{k}(iEpoch).boundaries = squeeze(epochs(iEpoch, :));
         sf.model{k}(iEpoch).timeunits  = model.timeunits;
         sf.model{k}(iEpoch).samples    = win;
         sf.model{k}(iEpoch).sr         = sr(datatype(k));
-        sf.model{k}(iEpoch).data       = [];
-        sf.model{k}(iEpoch).inv        = [];
-        sf.stats(iEpoch, k)            = NaN;
+        %
+        escr = y{datatype(k)}(win(1):win(end));
+        sf.model{k}(iEpoch).data = escr;
 
         % 3.6.2 do the analysis and collect results --
-        if inv_flag
-            escr = y{datatype(k)}(win(1):win(end));
-            sf.model{k}(iEpoch).data = escr;
+        if ~isempty(model.missing)
+            model_analysis = struct('scr', escr, 'sr', sr(datatype(k)), 'missing_data', model.missing_data(win(1):win(end)));
+        else
             model_analysis = struct('scr', escr, 'sr', sr(datatype(k)));
-            if ~isempty(model.missing)
-                model_analysis.missing_data = model.missing_data{datatype(k)}(win(1):win(end));
-            end
-            [lsts, invrs] = fhandle{k}(model_analysis, options);
-            if lsts < 1 || isempty(invrs)
-                warning('ID:invalid_result', '\nMethod %s failed for epoch %2.0f; result set to NaN.', method{k}, iEpoch);
-            else
-                sf.model{k}(iEpoch).inv = invrs;
-                if any(strcmpi(method{k}, {'dcm', 'mp'}))
-                    sf.stats(iEpoch, k) = invrs.f;
-                else
-                    sf.stats(iEpoch, k) = invrs;
-                end
-            end
+        end
+        if inv_flag ~= 0
+            [sts, invrs] = fhandle{k}(model_analysis, options);
+            sf.model{k}(iEpoch).inv = invrs;
+        else
+            sf.model{k}(iEpoch).inv = [];
+        end
+        if inv_flag == 0
+            sf.stats(iEpoch, k) = NaN;
+        elseif any(strcmpi(method{k}, {'dcm', 'mp'}))
+            sf.stats(iEpoch, k)         = invrs.f;
+        else
+            sf.stats(iEpoch, k)         = invrs;
         end
     end
     sf.trlnames{iEpoch} = sprintf('Epoch #%d', iEpoch);
