@@ -1,4 +1,11 @@
-function marker_data = get_marker_data(events_json_filepath, events_tsv_filepath, noColumnField)
+function marker_data = get_marker_data( ...
+    events_json_filepath, events_tsv_filepath, noColumnField, ...
+    require_stimulus_presentation)
+
+% Preserve strict validation for existing three-argument callers.
+if nargin < 4
+    require_stimulus_presentation = true;
+end
 
 has_headings = true;
 marker_data.header = struct();
@@ -8,10 +15,12 @@ col_types = {'double', 'double', 'char', 'char', 'char'};
 % Get the marker json
 marker_json = extract_json_as_struct(events_json_filepath);
 
-sts = check_stimulus_presentation_fields(marker_json);
-if sts < 1
-    marker_data = [];
-    return
+if require_stimulus_presentation
+    sts = check_stimulus_presentation_fields(marker_json);
+    if sts < 1
+        marker_data = [];
+        return;
+    end
 end
 
 if isfield(marker_json, 'Columns') && ~isempty(marker_json.Columns)

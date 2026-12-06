@@ -75,39 +75,61 @@ end
 startTimeRef = start_times(1);
 
 %% Physioevents search dirs
-[events_tsv_filepath, events_json_filepath] = find_physioevents_pair( ...
-    candidate_paths, ...
-    task_id, ...
-    run_id ...
-);
+[events_tsv_filepaths, ~] = find_physioevents_pair( ...
+    candidate_paths, task_id, run_id);
 
-% only one can be imported!?
-if isfile(events_json_filepath) && isfile(events_tsv_filepath)  % if strlength(events_json_filepath) > 0 && strlength(events_tsv_filepath) > 0
+% One recording can have its own physioevents pair for each eye. Keep
+% JSON/TSV pairing by filename stem, never by independently sorted lists.
+event_pairs = resolve_physioevent_pairs(events_tsv_filepaths, eye_data_cell);
+event_source_files = {};
 
-    % read physioevents.tsv.gz
+for pair_index = 1:numel(event_pairs)
+    pair = event_pairs(pair_index);
+    events_tsv_filepath = pair.tsv;
+    events_json_filepath = pair.json;
+
+    if ~isfile(events_json_filepath) || ~isfile(events_tsv_filepath)
+        warning('PsPM:MissingEyeEventPair', ...
+            'Incomplete physioevents pair:\n%s\n%s', ...
+            events_json_filepath, events_tsv_filepath);
+        continue;
+    end
+
     fprintf('PEVs:\t%s\n', events_tsv_filepath);
     data_events = get_physio_events_data( ...
-        events_json_filepath, ...
-        events_tsv_filepath, ...
-        false ...
-    );
+        events_json_filepath, events_tsv_filepath, false);
 
-    if ~isempty(data_events)
-        for i = 1:numel(data_events)
-            data_events{i}.header.StartTime = startTimeRef;
-            % For monocular data, use the imported eye side
-            if num_eyes == 1 && ismember(data_events{i}.header.chantype, {'blink_c', 'saccade_c'})
-                eye_side = lower(data{1}.header.chantype(end));
-    
-                if ismember(eye_side, ['l', 'r'])
-                    data_events{i}.header.chantype(end) = eye_side;
-                end
-            end            
-        end
-        data = [data, data_events.'];
-        physioevents_imported = true;
+    if isempty(data_events)
+        continue;
     end
-else
+
+    for i = 1:numel(data_events)
+        data_events{i}.header.StartTime = startTimeRef;
+        % Preserve association with the eye described by the recording's
+        % metadata; recording-eye1 does not necessarily mean the left eye.
+        channel = data_events{i}.header.chantype;
+        if ismember(channel, {'blink_c', 'saccade_c'})
+            channel(end) = pair.side;
+            data_events{i}.header.chantype = channel;
+        end
+    end
+    existing_types = cellfun(@(channel) char(channel.header.chantype), ...
+        data, 'UniformOutput', false);
+    incoming_types = cellfun(@(channel) char(channel.header.chantype), ...
+        data_events, 'UniformOutput', false);
+    if any(ismember(string(incoming_types), string(existing_types)))
+        error('PsPM:DuplicateEyeEventChannel', ...
+            ['Physioevents files resolve to duplicate channel types. ' ...
+             'Check the recorded-eye metadata for:\n%s'], ...
+            events_tsv_filepath);
+    end
+    data = [data(:).', data_events(:).'];
+    event_source_files{end + 1, 1} = { ...
+        events_json_filepath, events_tsv_filepath}; %#ok<AGROW>
+    physioevents_imported = true;
+end
+
+if ~physioevents_imported
     parts = {subject_id};
     
     if ~isempty(session_id)
@@ -145,10 +167,7 @@ end
 
 
 if physioevents_imported
-    file_paths{end+1,1} = {
-        char(events_json_filepath), ...
-        char(events_tsv_filepath)
-    };
+    file_paths = [file_paths; event_source_files];
 end
 
 infos.source.file = file_paths;
@@ -174,7 +193,9 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
 % Creates binary channels for:
 %   - blink
 %   - saccade
-%   - fixation
+% Fixation rows may be present in the source, but are not emitted as PsPM
+% channels: fixation_l/fixation_r are not supported by the target installation.
+% Raw files and the imported pair's source provenance remain unchanged.
 %
 % Output:
 %   data{s,1}.data            binary vector
@@ -239,11 +260,11 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
 
     % Checks if it is a proper physio eye event data
     event_type = lower(strtrim(string(marker_tsv_data_table.event_type)));
-    supported_events = ["blink", "saccade", "fixation"];
+    supported_events = ["blink", "saccade"];
     has_supported_event = any(ismember(event_type, supported_events));
     if ~has_supported_event
         warning('ID:no_physio_events', ...
-                ['No blink, saccade, or fixation events were found in:\n%s'],events_tsv_filepath);
+                ['No blink or saccade events were found in:\n%s'],events_tsv_filepath);
         data = {};
         return
     end
@@ -283,8 +304,8 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
 
 
     
-    supported_signals = ["blink", "saccade", "fixation"];
-    supported_channels = ["blink_c", "saccade_c", "fixation_c"];
+    supported_signals = ["blink", "saccade"];
+    supported_channels = ["blink_c", "saccade_c"];
 
     present_mask = ismember(supported_signals,  unique(event_type) );
 
@@ -392,5 +413,97 @@ if ~isempty(missing_idx)
 
     % Remove all invalid channels at once
     data(missing_idx) = [];
+end
+end
+
+function pairs = resolve_physioevent_pairs(tsv_paths, eye_entries)
+%RESOLVE_PHYSIOEVENT_PAIRS Associate event files with imported eye metadata.
+% The existing finder returns all task/run matches. A recording-specific
+% pair must correspond to exactly one imported entry.signal. The existing
+% normalize_eye_entries function determines laterality from its metadata.
+% A lone legacy pair without a recording entity remains supported.
+
+pairs = struct('tsv', {}, 'json', {}, 'side', {});
+paths = string(tsv_paths);
+paths = paths(:);
+paths = paths(~ismissing(paths) & strlength(paths) > 0);
+paths = unique(paths, 'stable');
+if isempty(paths)
+    return;
+end
+
+recordings = strings(numel(paths), 1);
+for i = 1:numel(paths)
+    [~, filename, ~] = fileparts(char(paths(i)));
+    token = regexp(filename, '(?:^|_)recording-([^_]+)(?:_|$)', ...
+        'tokens', 'once');
+    if ~isempty(token)
+        recordings(i) = string(token{1});
+    end
+end
+
+if any(strlength(recordings) == 0) && numel(paths) > 1
+    error('PsPM:AmbiguousEyeEvents', ...
+        ['Multiple physioevents files include a file without a recording ' ...
+         'entity. Cannot assign these files to eyes unambiguously.']);
+end
+if numel(unique(recordings)) ~= numel(recordings)
+    error('PsPM:AmbiguousEyeEvents', ...
+        'Multiple physioevents pairs match the same recording:\n%s', ...
+        char(strjoin(paths, newline)));
+end
+
+signals = strings(numel(eye_entries), 1);
+for i = 1:numel(eye_entries)
+    if isfield(eye_entries{i}, 'signal')
+        signal = string(eye_entries{i}.signal);
+        if isscalar(signal) && ~ismissing(signal)
+            signals(i) = signal;
+        end
+    end
+end
+
+for i = 1:numel(paths)
+    recording = recordings(i);
+    if strlength(recording) > 0
+        matching = find(signals == recording);
+        if isempty(matching)
+            warning('PsPM:UnmatchedEyeEvents', ...
+                ['No imported eye recording matches recording-%s; ' ...
+                 'skipping physioevents file:\n%s'], ...
+                char(recording), char(paths(i)));
+            continue;
+        end
+        if numel(matching) > 1
+            error('PsPM:AmbiguousEyeEvents', ...
+                'Multiple imported eye entries match recording-%s.', ...
+                char(recording));
+        end
+        entries = eye_entries(matching);
+    else
+        % Legacy shared events may describe both eyes. Keep the common
+        % suffix when both are present, as in the original importer.
+        entries = eye_entries;
+    end
+
+    eyes = normalize_eye_entries(entries);
+    has_right = ~isempty(eyes.r);
+    has_left = ~isempty(eyes.l);
+    if has_right && has_left
+        side = 'c';
+    elseif has_right
+        side = 'r';
+    elseif has_left
+        side = 'l';
+    else
+        error('PsPM:MissingEyeEventSide', ...
+            'Cannot resolve the recorded eye for physioevents file:\n%s', ...
+            char(paths(i)));
+    end
+
+    pair.tsv = char(paths(i));
+    pair.json = regexprep(pair.tsv, '\.tsv(\.gz)?$', '.json');
+    pair.side = side;
+    pairs(end + 1) = pair; %#ok<AGROW>
 end
 end
