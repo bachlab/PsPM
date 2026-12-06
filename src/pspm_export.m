@@ -229,19 +229,17 @@ end
 fprintf(fid, 'Statistics for models of type ''%s'' (statistics type: %s) \n', modeltype{1}, statstypechar);
 % variable names -
 for iName = 1:numel(outnames)
-  fprintf(fid, '%s%s', outnames{iName}, delim); %fprintf(fid, sprintf('%s%s', outnames{iName}, delim)); % 
+  fprintf(fid, '%s%s', outnames{iName}, delim);
 end
 fprintf(fid, '\n');
 % data -
 for iRow = 1:size(outdata, 1)
   for iCol = 1:size(outdata, 2)
-    fprintf(fid, '%8.8f%s', outdata(iRow, iCol), delim); %fprintf(fid, sprintf('%8.8f%s', outdata(iRow, iCol), delim)); % 
+    fprintf(fid, '%8.8f%s', outdata(iRow, iCol), delim);
   end
   fprintf(fid, '\n');
 end
 fprintf(fid, '\n');
-% % close file -> l.211    fileCleanup = onCleanup(@() fclose(fid));
-
 
 %% Return values
 sts = 1;
