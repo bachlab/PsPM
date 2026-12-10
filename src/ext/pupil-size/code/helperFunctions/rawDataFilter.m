@@ -70,12 +70,12 @@ if nargin==2||nargin==0
     %----------------------------------------------------------------------
     % Isolated sample filter criteria:
     
-    % 'Sample-islands' are clusters of samples that are temporally seperated
+    % 'Sample-islands' are clusters of samples that are temporally separated
     % from other samples. The minimum distance used to consider
     % samples 'separated' is specified below:
-    rawFiltSettings.islandFilter_islandSeperation_ms    = 40;   %[ms]
+    rawFiltSettings.islandFilter_islandSeparation_ms    = 40;   %[ms]
     
-    % When clusters are seperated, they need to have the minimum size
+    % When clusters are separated, they need to have the minimum size
     % specified below. Sample islands smaller than this temporal width and
     % separated from other samples by the distance mentioned above are
     % marked as invalid.
@@ -448,7 +448,7 @@ if nargin < 4
 end
 
 % Get settings:
-maxSep         = filtSettings.islandFilter_islandSeperation_ms;
+maxSep         = filtSettings.islandFilter_islandSeparation_ms;
 minIslandWidth = filtSettings.islandFilter_minIslandWidth_ms;
 
 % Isolate the usable samples:
