@@ -284,56 +284,6 @@ for i = 1:length(subject_list)
                     );
 
 
-                %% Optional behavioral events
-                marker_chan = [];
-                event_json = struct();
-                behavioral_events_imported = false;
-                
-                if ~isempty(events_json_filepath) && ...
-                        ~isempty(events_tsv_filepath) && ...
-                        isfile(events_json_filepath) && ...
-                        isfile(events_tsv_filepath)
-                
-                    fprintf('Events:\t%s\n', events_tsv_filepath);
-                
-                    %% Read event metadata
-                    event_json = extract_json_as_struct(events_json_filepath);
-                
-                    evsts = check_stimulus_presentation_fields(event_json);
-                
-                    if evsts < 1
-                        warning('ID:missing_stimulus_presentation', ...
-                            ['Required StimulusPresentation fields are missing in:\n%s\n' ...
-                             'Continuing without behavioral events.'], ...
-                            events_json_filepath);
-                
-                    else
-                        %% Create marker channel
-                        marker_chan = get_marker_data( ...
-                            events_json_filepath, ...
-                            events_tsv_filepath, ...
-                            false ... % TSV contains column headings
-                        );
-                
-                        if isempty(marker_chan)
-                            warning('ID:invalid_events', ...
-                                ['No valid marker data could be read from:\n%s\n' ...
-                                 'Continuing without behavioral events.'], ...
-                                events_tsv_filepath);
-                        else
-                            behavioral_events_imported = true;
-                        end
-                    end
-                
-                else
-                    warning('ID:no_behavioral_events', ...
-                        ['No behavioral event files were found for ' ...
-                         'task "%s", run "%s". Continuing without marker data.'], ...
-                        task_id, ...
-                        run_id);
-                end
-
-                
                 %% read in physio data
                 physio_path = fullfile(ses_path, 'physio');
                 [~, physio_data, physio_infos] = get_physio_data( ...
@@ -358,6 +308,64 @@ for i = 1:length(subject_list)
                     warning('ID:no_physiological_data', ['No physiological or eye-tracking data were found for ' 'task "%s", run "%s". Skipping this run.'], task_id, run_id);
                     continue;
                 end
+
+                %% Optional behavioral events
+                % Evaluated after the eye import: StimulusPresentation is only
+                % required if eye-tracking channels were actually imported, not
+                % merely if an eye file exists (a broken eye file would otherwise
+                % also discard the behavioral events).
+                marker_chan = [];
+                event_json = struct();
+                behavioral_events_imported = false;
+
+                if ~isempty(events_json_filepath) && ...
+                        ~isempty(events_tsv_filepath) && ...
+                        isfile(events_json_filepath) && ...
+                        isfile(events_tsv_filepath)
+
+                    fprintf('Events:\t%s\n', events_tsv_filepath);
+
+                    has_eye_tracking = ~isempty(physio_eye_data);
+
+                    %% Read event metadata
+                    event_json = extract_json_as_struct(events_json_filepath);
+
+                    evsts = 1;
+                    if has_eye_tracking
+                        evsts = check_stimulus_presentation_fields(event_json);
+                    end
+
+                    if evsts < 1
+                        warning('ID:missing_stimulus_presentation', ...
+                            ['Required StimulusPresentation fields are missing for ' ...
+                             'eye-tracking data:\n%s\n' ...
+                             'Continuing without behavioral events.'], ...
+                            events_json_filepath);
+                    else
+                        marker_chan = get_marker_data( ...
+                            events_json_filepath, ...
+                            events_tsv_filepath, ...
+                            false, ...              % TSV contains headings
+                            has_eye_tracking ...    % Require presentation metadata only for eyes
+                        );
+
+                        if isempty(marker_chan)
+                            warning('ID:invalid_events', ...
+                                ['No valid marker data could be read from:\n%s\n' ...
+                                 'Continuing without behavioral events.'], ...
+                                events_tsv_filepath);
+                        else
+                            behavioral_events_imported = true;
+                        end
+                    end
+                else
+                    warning('ID:no_behavioral_events', ...
+                        ['No behavioral event files were found for ' ...
+                         'task "%s", run "%s". Continuing without marker data.'], ...
+                        task_id, ...
+                        run_id);
+                end
+
 
                 %% Build the file structure
                 ses = struct();

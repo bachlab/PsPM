@@ -101,6 +101,13 @@ methods (Test)
             sprintf('Imported PsPM file not found:\n%s', ...
             actual_file));
 
+        imported = load(actual_file, 'data');
+        testCase.verifyFalse( ...
+            any(startsWith(testCase.channel_types(imported.data), ...
+                "fixation_")), ...
+            ['Fixation events must not be emitted as PsPM channels ' ...
+             '(see get_physio_events_data).']);
+
         testCase.compare_with_reference( ...
             actual_file, ...
             testCase.reference_file);
@@ -165,7 +172,6 @@ methods (Test)
             "gaze_y_r"
             "blink_r"
             "saccade_r"
-            "fixation_c"
         ];
 
         testCase.verifyEqual( ...
@@ -180,8 +186,8 @@ methods (Test)
 
         testCase.verifyNumElements( ...
             imported.data, ...
-            8, ...
-            'Expected eight channels without the marker channel.');
+            7, ...
+            'Expected seven channels without the marker channel.');
 
         testCase.verify_behavioral_sources_absent( ...
             imported.infos);
@@ -331,7 +337,6 @@ methods (Test)
             "gaze_y_r"
             "blink_r"
             "saccade_r"
-            "fixation_c"
         ];
 
         testCase.verifyEqual( ...
@@ -346,7 +351,7 @@ methods (Test)
 
         testCase.verifyNumElements( ...
             imported.data, ...
-            8, ...
+            7, ...
             ['Expected all baseline channels except ECG after ' ...
              'rejecting the ECG recording.']);
 
@@ -583,7 +588,6 @@ methods (Test)
             "pupil_r"
             "blink_r"
             "saccade_r"
-            "fixation_c"
         ];
 
         testCase.verifyEqual( ...
@@ -606,19 +610,202 @@ methods (Test)
 
         testCase.verifyTrue( ...
             all(ismember( ...
-                ["blink_r", "saccade_r", "fixation_c"], ...
+                ["blink_r", "saccade_r"], ...
                 actual_types)), ...
             ['Eye physioevent channels should remain when only ' ...
              'GazeRange is missing.']);
 
         testCase.verifyNumElements( ...
             imported.data, ...
-            7, ...
+            6, ...
             ['Expected all baseline channels except the two ' ...
              'gaze channels.']);
 
         testCase.verify_gaze_source_files_present( ...
             imported.infos);
+    end
+
+    function test_binocular_physioevents_pair_by_recording(testCase)
+        % Two eye recordings (eye1 = left, eye2 = right), each with its
+        % own physioevents pair. Before PR #933 this crashed with
+        % MATLAB:nonLogicalConditional; now each pair must be assigned to
+        % its own eye.
+        %
+        % The eye1 events file keeps only blink rows. If the importer
+        % paired files by recording entity, saccade_l must be absent
+        % while saccade_r is present. A mix-up (eye1 events -> right eye)
+        % would produce saccade_l or a duplicate-channel error instead.
+        eye2_physio_json = testCase.physio_file('recording-eye2_physio.json');
+        eye2_physio_tsv  = testCase.physio_file('recording-eye2_physio.tsv.gz');
+        eye2_events_json = testCase.physio_file('recording-eye2_physioevents.json');
+        eye2_events_tsv  = testCase.physio_file('recording-eye2_physioevents.tsv.gz');
+
+        eye1_physio_json = testCase.physio_file('recording-eye1_physio.json');
+        eye1_physio_tsv  = testCase.physio_file('recording-eye1_physio.tsv.gz');
+        eye1_events_json = testCase.physio_file('recording-eye1_physioevents.json');
+        eye1_events_tsv  = testCase.physio_file('recording-eye1_physioevents.tsv.gz');
+
+        % Second eye recording: same samples, declared as left eye.
+        copyfile(eye2_physio_tsv, eye1_physio_tsv);
+        eye1_metadata = jsondecode(fileread(eye2_physio_json));
+        eye1_metadata.RecordedEye = 'left';
+        testCase.write_json(eye1_physio_json, eye1_metadata);
+
+        % Own events pair for eye1 that contains blinks only.
+        copyfile(eye2_events_json, eye1_events_json);
+        unzipped = gunzip(eye2_events_tsv, ...
+            fullfile(testCase.temp_root, 'eye1_events_src'));
+        rows = splitlines(string(fileread(unzipped{1})));
+        rows = rows(strlength(rows) > 0);
+        blink_rows = rows(contains(rows, sprintf('\tblink\t')));
+        testCase.assertNotEmpty(blink_rows, ...
+            'Test data contain no blink rows to build eye1 events.');
+        eye1_events_plain = eye1_events_tsv(1:end - 3);   % strip .gz
+        file_id = fopen(eye1_events_plain, 'w');
+        fprintf(file_id, '%s\n', blink_rows);
+        fclose(file_id);
+        gzip(eye1_events_plain);
+        delete(eye1_events_plain);
+
+        [sts, outfiles] = pspm_import_bids( ...
+            testCase.work_dataset, testCase.output_dir);
+
+        testCase.verifyEqual(sts, 1, ...
+            'Binocular import with two physioevents pairs failed.');
+        testCase.assertNumElements(outfiles, 1, ...
+            'Expected exactly one imported PsPM file.');
+
+        imported = load(outfiles{1}, 'data', 'infos');
+        actual_types = testCase.channel_types(imported.data);
+
+        expected_types = [
+            "marker"
+            "ecg"
+            "scr"
+            "pupil_l"
+            "gaze_x_l"
+            "gaze_y_l"
+            "pupil_r"
+            "gaze_x_r"
+            "gaze_y_r"
+            "blink_l"
+            "blink_r"
+            "saccade_r"
+        ];
+
+        testCase.verifyEqual(sort(actual_types), sort(expected_types), ...
+            ['Physioevents were not assigned to the eye named by ' ...
+             'their recording entity.']);
+
+        testCase.verifyFalse( ...
+            any(ismember(actual_types, ["blink_c", "saccade_c"])), ...
+            ['Per-eye physioevents must not be imported as ' ...
+             'combined channels.']);
+
+        % Both pairs must be recorded as sources.
+        source_names = testCase.source_file_names(imported.infos);
+        for eye = ["eye1", "eye2"]
+            for ext = ["json", "tsv.gz"]
+                name = "sub-CalinetBonn01_task-acquisition_recording-" + ...
+                    eye + "_physioevents." + ext;
+                testCase.verifyTrue(any(source_names == name), ...
+                    sprintf('Source file missing in infos: %s', name));
+            end
+        end
+    end
+
+    function test_stimulus_presentation_optional_without_eye(testCase)
+        % StimulusPresentation is only needed to interpret gaze data.
+        % Without any eye-tracking files, events.json without it must
+        % still yield a marker channel. Before PR #933 the markers were
+        % dropped in this case.
+        events_json = testCase.physio_file('events.json');
+        metadata = jsondecode(fileread(events_json));
+        testCase.assertTrue(isfield(metadata, 'StimulusPresentation'), ...
+            'Test data events.json lacks StimulusPresentation.');
+        metadata = rmfield(metadata, 'StimulusPresentation');
+        testCase.write_json(events_json, metadata);
+
+        % Remove every eye-tracking file (samples and events).
+        eye_files = dir(testCase.physio_file('recording-eye*'));
+        testCase.assertNotEmpty(eye_files, 'No eye files to remove.');
+        for i = 1:numel(eye_files)
+            delete(fullfile(eye_files(i).folder, eye_files(i).name));
+        end
+
+        [sts, outfiles] = pspm_import_bids( ...
+            testCase.work_dataset, testCase.output_dir);
+
+        testCase.verifyEqual(sts, 1, ...
+            'Import without eye data and StimulusPresentation failed.');
+        testCase.assertNumElements(outfiles, 1, ...
+            'Expected exactly one imported PsPM file.');
+
+        imported = load(outfiles{1}, 'data');
+        actual_types = testCase.channel_types(imported.data);
+
+        testCase.verifyEqual(sort(actual_types), ...
+            sort(["marker"; "ecg"; "scr"]), ...
+            ['Markers must be imported when StimulusPresentation is ' ...
+             'missing and no eye-tracking data are present.']);
+    end
+
+    function test_mixed_legacy_and_recording_physioevents_error(testCase)
+        % One physioevents pair with a recording entity plus one without
+        % it cannot be assigned to eyes unambiguously. The importer must
+        % stop with a clear error instead of guessing.
+        copyfile(testCase.physio_file('recording-eye2_physioevents.json'), ...
+                 testCase.physio_file('physioevents.json'));
+        copyfile(testCase.physio_file('recording-eye2_physioevents.tsv.gz'), ...
+                 testCase.physio_file('physioevents.tsv.gz'));
+
+        testCase.verifyError( ...
+            @() pspm_import_bids(testCase.work_dataset, testCase.output_dir), ...
+            'PsPM:AmbiguousEyeEvents');
+    end
+
+    function test_stimulus_presentation_optional_when_eye_import_fails(testCase)
+        % An eye file exists but is rejected during import (missing
+        % StartTime). No eye channels are imported, so StimulusPresentation
+        % is not needed and the behavioral events must be kept. Before the
+        % events block was moved after the eye import, the mere existence
+        % of the eye file made StimulusPresentation mandatory and the
+        % markers were dropped.
+        events_json = testCase.physio_file('events.json');
+        metadata = jsondecode(fileread(events_json));
+        testCase.assertTrue(isfield(metadata, 'StimulusPresentation'), ...
+            'Test data events.json lacks StimulusPresentation.');
+        metadata = rmfield(metadata, 'StimulusPresentation');
+        testCase.write_json(events_json, metadata);
+
+        eye_json = testCase.physio_file('recording-eye2_physio.json');
+        eye_metadata = jsondecode(fileread(eye_json));
+        testCase.assertTrue(isfield(eye_metadata, 'StartTime'), ...
+            'Test data eye JSON lacks StartTime.');
+        eye_metadata = rmfield(eye_metadata, 'StartTime');
+        testCase.write_json(eye_json, eye_metadata);
+
+        [sts, outfiles] = pspm_import_bids( ...
+            testCase.work_dataset, testCase.output_dir);
+
+        testCase.verifyEqual(sts, 1, ...
+            'Import with a rejected eye file failed.');
+        testCase.assertNumElements(outfiles, 1, ...
+            'Expected exactly one imported PsPM file.');
+
+        imported = load(outfiles{1}, 'data', 'infos');
+        actual_types = testCase.channel_types(imported.data);
+
+        testCase.verifyEqual(sort(actual_types), ...
+            sort(["marker"; "ecg"; "scr"]), ...
+            ['Markers must be kept when the eye file is rejected and ' ...
+             'StimulusPresentation is missing.']);
+
+        % The events pair must be listed as a source.
+        source_names = testCase.source_file_names(imported.infos);
+        testCase.verifyTrue(any(source_names == ...
+            "sub-CalinetBonn01_task-acquisition_events.json"), ...
+            'events.json is missing in infos.source.file.');
     end
 end
 
@@ -1033,6 +1220,15 @@ methods (Access = private)
             any(source_names == behavioral_tsv), ...
             ['The missing behavioral TSV file is still listed in ' ...
              'infos.source.file.']);
+    end
+end
+methods (Access = private)
+    function filepath = physio_file(testCase, suffix)
+        % Full path of a file in the subject's physio folder, e.g.
+        % physio_file('recording-eye2_physio.json').
+        filepath = fullfile(testCase.work_dataset, ...
+            'sub-CalinetBonn01', 'physio', ...
+            ['sub-CalinetBonn01_task-acquisition_' suffix]);
     end
 end
 end
