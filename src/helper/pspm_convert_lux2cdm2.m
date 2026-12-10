@@ -3,7 +3,7 @@ function [sts, cd] = pspm_convert_lux2cdm2(lux, screen)
 % a conversion from illuminance (what we measure with the light meter) to
 % luminance
 %
-% It can work on PsPM files (not jet) or on numeric vectors.
+% works on numeric vectors.
 % 
 %
 % FORMAT: 
