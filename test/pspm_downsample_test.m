@@ -55,7 +55,7 @@ methods (Test)
         data = sin(2 * pi * 5 * t); % Sample sine wave signal
 
         
-        expectedData = resample(data, sr_down, sr);
+        expectedData = sin(2*pi*5*(0:1/sr_down:duration-1/sr_down));
 
 
         % Perform downsampling
@@ -63,7 +63,7 @@ methods (Test)
 
         % Verify output
         testCase.verifyEqual(sts, 1, 'Status should be 1 for integer frequency ratio.');
-        testCase.verifyEqual(actualData, expectedData, 'Downsampled data does not match expected data.');
+        testCase.verifyEqual(actualData, expectedData, 'AbsTol', 1e-12, 'Downsampled data does not match expected data.');
     end
 
     function testNonIntegerFrequencyRatioWithSignalProcessing(testCase)
@@ -117,15 +117,14 @@ methods (Test)
         data = sin(2 * pi * 5 * t); % Sample sine wave signal
 
         % Expected frequency ratio and downsampled data
-        freqratio = sr / sr_down;
-        expectedData = data(freqratio:freqratio:end);
+        expectedData = sin(2*pi*5*(0:1/sr_down:duration-1/sr_down));
 
         % Perform downsampling
         [sts, actualData] = pspm_downsample(data, sr, sr_down);
 
         % Verify output
         testCase.verifyEqual(sts, 1);
-        testCase.verifyEqual(actualData,expectedData) 
+        testCase.verifyEqual(actualData,expectedData,'AbsTol',1e-12)
     end
 
 

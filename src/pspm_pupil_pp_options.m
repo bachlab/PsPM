@@ -24,7 +24,7 @@ function [sts, default_settings] = pspm_pupil_pp_options(custom_settings)
 %   │ // 'Sample-islands' are clusters of samples that are temporally separated
 %   │ // from other samples.
 %   │ 
-%   ├─islandFilter_islandSeperation_ms:
+%   ├─islandFilter_islandSeparation_ms:
 %   │                      Minimum distance used to consider samples 'separated'.
 %   │                      (Default: 40 ms)
 %   ├─islandFilter_minIslandWidth_ms:
@@ -151,6 +151,14 @@ else
     flag = 1;
 end
 
+% Backward compatibility: old (misspelled) field name used until PsPM 7.x
+if flag == 1 && isfield(custom_settings, 'raw') && isfield(custom_settings.raw, 'islandFilter_islandSeperation_ms')
+    warning('ID:deprecated', ['"islandFilter_islandSeperation_ms" is deprecated, ', 'use "islandFilter_islandSeparation_ms" instead.']);
+    if ~isfield(custom_settings.raw, 'islandFilter_islandSeparation_ms')
+        custom_settings.raw.islandFilter_islandSeparation_ms = custom_settings.raw.islandFilter_islandSeperation_ms;
+    end
+    custom_settings.raw = rmfield(custom_settings.raw, 'islandFilter_islandSeperation_ms');
+end
 
 
 if nargin == 1 && flag == 1
