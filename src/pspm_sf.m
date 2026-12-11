@@ -96,7 +96,7 @@ if isempty(settings)
 end
 outfile = [];
 sts = -1;
-
+sf = [];
 
 %% 2 Check input
 % 2.1 check missing input --
@@ -116,7 +116,7 @@ model.missing = model.missing{1};
 %% 3. Parse methods
 method = cell(numel(model.method), 1);
 fhandle = method;
-datatype = NaN(numel(model.method));
+datatype = NaN(1,numel(model.method));
 for k = 1:numel(model.method)
     switch model.method{k}
         case {'auc', 'AUC'}
@@ -150,6 +150,7 @@ if strcmpi(model.timeunits, 'whole')
     epochs = [1 1];
 else
     [sts, epochs] = pspm_get_timing('epochs', model.timing, model.timeunits);
+    if sts < 1; sts = -1; return; end
 end
 
 
@@ -207,7 +208,11 @@ for iEpoch = 1:size(epochs, 1)
             case 'samples'
                 win = pspm_time2index((epochs(iEpoch, :) - 1) / sr(1), sr(datatype(k)));  % convert 1-based raw-data samples to the index at the method's sampling rate
             case 'markers'
-                win = pspm_time2index(events(epochs(iEpoch, :))', sr(datatype(k)));
+                if all(ismember(epochs(iEpoch, :), 1:numel(events)))
+                    win = pspm_time2index(events(epochs(iEpoch, :))', sr(datatype(k)));
+                else
+                    win = [-1 -1]; % marker number does not exist 
+                end
             case 'whole'
                 win = [1 numel(y{datatype(k)})];
         end

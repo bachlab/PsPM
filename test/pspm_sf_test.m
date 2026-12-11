@@ -120,6 +120,36 @@ classdef pspm_sf_test < matlab.unittest.TestCase
       this.verifyTrue(isfinite(sf.stats));
       this.verifyNotEmpty(sf.model{1}(1).inv);
     end
+    function nonexistent_marker_gives_nan(this)
+        % Epoch 2 ends at a marker number that does not exist.
+        sf = this.run_sf({'scl'}, 'markers', [2 5; 2 numel(this.marker_times) + 1]);
+        this.verifyTrue(isfinite(sf.stats(1)));
+        this.verifyTrue(isnan(sf.stats(2)));
+    end
+
+    function invalid_timing_returns_error(this)
+        % Timing file does not exist: no success status and no model file.
+        model = struct('datafile', this.datafile, 'modelfile', this.modelfile, 'timeunits', 'seconds');
+        model.method = {'scl'};
+        model.timing = {[tempname, '.mat']};
+        ws = warning('off', 'all'); this.addTeardown(@() warning(ws));
+        [sts, sf] = pspm_sf(model, struct('dispwin', 0, 'overwrite', 1));
+        this.verifyEqual(sts, -1);
+        this.verifyEmpty(sf);
+        this.verifyFalse(exist(this.modelfile, 'file') == 2);
+    end
+
+    function early_return_assigns_outputs(this)
+        % Invalid input with both outputs requested must not crash.
+        model = struct('datafile', this.datafile, 'modelfile', this.modelfile, 'timeunits', 'minutes');
+        model.method = {'scl'};
+        model.timing = {[10 20]};
+        ws = warning('off', 'all'); this.addTeardown(@() warning(ws));
+        [sts, sf] = pspm_sf(model, struct('dispwin', 0));
+        this.verifyEqual(sts, -1);
+        this.verifyEmpty(sf);
+    end
+
 
     %% pspm_sf_mp
     function mp_uses_default_theta(this)
