@@ -87,6 +87,18 @@ if ~isnumeric(options.theta) || numel(options.theta) ~= 5 || any(~isfinite(optio
 end
 options.theta = options.theta(:)';
 
+
+% The response shape is computed with the explicit Euler method (f_SF). This is
+% only stable if all eigenvalues of (I + J/sr) lie inside the unit circle;
+% otherwise the modelled SF grows without bound (e.g. default theta at 1 Hz).
+J = [0 1 0; 0 0 1; -options.theta(1:3)];
+if max(abs(eig(eye(3) + J / sr))) >= 1
+    warning('ID:invalid_input', ['The SF response model is numerically unstable ', ...
+        'at a sampling rate of %g Hz with these theta values. Use a higher sampling rate.'], sr);
+    return
+end
+
+
 % inversion settings in structure S
 % ------------------------------------------------------------------------
 S.dt = 1/sr;                    % sampling interval of the data
@@ -135,7 +147,7 @@ for k = 1:S.ntail
 end
 Dindx = k;
 
-% model atoms for SF occuring in data segment --
+% model atoms for SF occurring in data segment --
 for iSet = 1:numel(S.sfsets)
   maxn = S.n;
   for k = 1:maxn
@@ -161,7 +173,8 @@ end
 % % normalise D.D and retain original amplitudes --
 % (this is to make inner product interpretable)
 D.aD = sqrt(diag(D.D*D.D'));
-D.D = D.D./repmat(D.aD, 1, size(D.D, 2));
+nonzero = D.aD > 0; % the last atoms contain only the leading zeros of the SF -> length 0, leave them as zero rows (no 0/0)
+D.D(nonzero, :) = D.D(nonzero, :)./repmat(D.aD(nonzero), 1, size(D.D, 2));
 
 % clear local variables ---
 clear Xt ut in Theta k iSet sfa maxsn D.Dindx
@@ -215,6 +228,9 @@ while S.cont
     k = k + 1;
   end
 end
+
+% column vectors also when empty (no SF found, e.g. constant signal): 0x1 instead of 0x0, otherwise repmat/.* below fail
+a = a(:); asf = asf(:); ind = ind(:);
 
 S.diagnostics.num = numel(a); % number of iterations
 S.diagnostics.error = sum(S.Yres.^2); % error

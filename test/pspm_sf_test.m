@@ -173,5 +173,33 @@ classdef pspm_sf_test < matlab.unittest.TestCase
       this.verifyWarning(@() pspm_sf_mp(model, struct('dispwin', 0, 'theta', [1 2 3])), 'ID:invalid_input');
       this.verifyWarning(@() pspm_sf_mp(model, struct('dispwin', 0, 'theta', [1 2 3 4 NaN])), 'ID:invalid_input');
     end
+
+
+    function mp_rejects_unstable_euler(this)
+        % Default theta at 1 Hz: the Euler step makes the response grow without bound.
+        scr = this.get_scr(60);
+        scr = scr(1:round(this.sr):end);
+        this.verifyWarning(@() pspm_sf_mp(struct('scr', scr, 'sr', 1), struct('dispwin', 0)), 'ID:invalid_input');
+        % Unstable custom coefficients at the normal sampling rate
+        theta = pspm_sf_theta;
+        theta(1:3) = [1 100 1];
+        model = struct('scr', this.get_scr(20), 'sr', this.sr);
+        this.verifyWarning(@() pspm_sf_mp(model, struct('dispwin', 0, 'theta', theta)), 'ID:invalid_input');
+    end
+
+    function mp_constant_signal_gives_no_sf(this)
+        [sts, out] = pspm_sf_mp(struct('scr', ones(200, 1), 'sr', 10), struct('dispwin', 0));
+        this.verifyEqual(sts, 1);
+        this.verifyEqual(out.n, 0);
+        this.verifyEqual(out.f, 0);
+    end
+
+    function mp_dictionary_has_no_nan(this)
+        model = struct('scr', this.get_scr(20), 'sr', this.sr);
+        [sts, out] = pspm_sf_mp(model, struct('dispwin', 0, 'diagnostics', 1));
+        this.verifyEqual(sts, 1);
+        this.verifyFalse(any(isnan(out.D.D(:))));
+    end
+
   end
 end
