@@ -200,6 +200,45 @@ classdef pspm_sf_test < matlab.unittest.TestCase
         this.verifyEqual(sts, 1);
         this.verifyFalse(any(isnan(out.D.D(:))));
     end
+    %% pspm_sf_scl and pspm_sf_auc
+    function scl_auc_ignore_missing_samples(this)
+        % Samples 4-5 are an artefact marked as missing.
+        miss = [0 0 0 1 1 0 0 0]';
+        [sts, scl] = pspm_sf_scl(struct('scr', [2 2 2 50 50 2 2 2]', 'sr', 10, 'missing_data', miss));
+        this.verifyEqual(sts, 1);
+        this.verifyEqual(scl, 2);
+        [sts, auc] = pspm_sf_auc(struct('scr', [1 2 3 -40 -40 3 2 1]', 'sr', 10, 'missing_data', miss));
+        this.verifyEqual(sts, 1);
+        this.verifyEqual(auc, mean([0 1 2 2 1 0]));
+    end
 
+    function scl_auc_ignore_nan(this)
+        [~, scl] = pspm_sf_scl(struct('scr', [2 NaN 4]', 'sr', 10));
+        this.verifyEqual(scl, 3);
+        [~, auc] = pspm_sf_auc(struct('scr', [1 NaN 3]', 'sr', 10));
+        this.verifyEqual(auc, 1);
+    end
+
+    function auc_integer_data(this)
+        % int8: 100 - (-100) would saturate at 127
+        [~, auc] = pspm_sf_auc(struct('scr', int8([100 -100 0])', 'sr', 10));
+        this.verifyEqual(auc, mean([200 0 100]));
+    end
+
+    function scl_auc_all_missing_return_error(this)
+        model = struct('scr', [1 2 3]', 'sr', 10, 'missing_data', [1 1 1]');
+        this.verifyWarning(@() pspm_sf_scl(model), 'ID:invalid_input');
+        this.verifyWarning(@() pspm_sf_auc(model), 'ID:invalid_input');
+    end
+
+    function sf_scl_uses_missing_epoch(this)
+        % Through pspm_sf: missing epoch 15-20 s inside the analysis window 10-30 s.
+        sf = this.run_sf({'scl'}, 'seconds', [10 30], [15 20]);
+        [~, ~, data] = pspm_load_data(this.datafile);
+        y = data{1}.data;
+        win = (10 * this.sr + 1):(30 * this.sr + 1);
+        miss = (15 * this.sr + 1):(20 * this.sr + 1);
+        this.verifyEqual(sf.stats, mean(y(setdiff(win, miss))), 'AbsTol', 1e-12);
+    end
   end
 end
