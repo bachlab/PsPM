@@ -623,8 +623,8 @@ if (options.indrf || options.getrf) && min(proc_miniti) < 5
 end
 
 % 5.3 extract PCA of last fixed response (eSCR) if last event is fixed --
-if (options.indrf || options.getrf) && (isempty(model.flexevents) ...
-    || (max(model.fixevents > max(model.flexevents(:, 2), [], 2))))
+if (options.indrf || options.getrf) && ~isempty(model.fixevents) && ...
+    (isempty(model.flexevents) || max(model.fixevents) > max(model.flexevents(:, 2)))
   [~, lastfix] = max(model.fixevents);
   % extract data
   segment_length = floor(model.sr * min([proc_miniti 10]));
