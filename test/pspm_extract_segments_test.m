@@ -405,6 +405,9 @@ classdef pspm_extract_segments_test < matlab.unittest.TestCase
         this.verifyEqual(numel(out.segments), 1);
         this.verifyEqual(size(out.segments{1}.data), [2 5]);
         this.verifyEqual(out.segments{1}.data, expected);
+
+        % time axis starts at the onset (t = 0), one sample = 1/sr
+        this.verifyEqual(out.segments{1}.t, (0:4)' / sr, 'AbsTol', 1e-12);
     end
 
   end

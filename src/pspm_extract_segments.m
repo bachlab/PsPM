@@ -294,7 +294,8 @@ for c=1:numel(onsets)
   segments{c}.trial_nan_percent = 100.0 * sum(isnan(m), 2)/size(m,2);
   segments{c}.total_nan_percent = 100.0 * sum(sum(isnan(m), 2))/numel(m);
   %   segments{c}.total_nan_percent = mean(segments{c}.trial_nan_percent);
-  segments{c}.t = linspace(sr^-1, numel(segments{c}.mean)/sr, numel(segments{c}.mean))';
+  % segments{c}.t = linspace(sr^-1, numel(segments{c}.mean)/sr, numel(segments{c}.mean))';
+  segments{c}.t = (0:(numel(segments{c}.mean) - 1))' / sr;
   %% create plot per condition
   if options.plot
     p = plot(ax, segments{c}.t, segments{c}.mean, '-', ...
