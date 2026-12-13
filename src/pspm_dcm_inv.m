@@ -231,13 +231,21 @@ if options.crfupdate
   c = clock;
   fprintf('----------------------------------------------------------\n');
   fprintf('%02.0f:%02.0f:%02.0f: Estimate CRF priors', c(4:6));
-  load([settings.path, 'Data' filesep 'CRF_observed.mat']);
+
+  crf_file = fullfile(settings.path, 'Data', 'CRF_observed.mat'); % may need to change
+  % crf_file = fullfile('CRF_observed.mat');
+  if ~exist(crf_file, 'file')
+      warning('ID:nonexistent_file', ['\noptions.crfupdate needs the reference file %s, ', 'which is not part of this PsPM installation.'], crf_file);
+      return
+  end
+  load(crf_file, 'observed');
   observed_sr = 10;
+
   invopt.inF.dt = 1/observed_sr;
 
   % prepare inversion
   u = [];
-  u(1, :) = (0:numel(observed))/sr;
+  u(1, :) = (0:numel(observed))/observed_sr;
   u(2, :) = 0;
   u(3, :) = 1;
   u(4, :) = 0;
