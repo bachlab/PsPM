@@ -396,8 +396,10 @@ if (numel(model.meanSCR) > 1) && (~options.getrf)
     u(5 + 3 * aSCRno + k, :)    = model.fixevents(k);                % eSCR onset
   end
   u(:, 1) = 0;
-  aSCRpriors = repmat([prior.aTheta.m' prior.aTheta.s' prior.aTheta.a']', aSCRno, 1);
-  eSCRpriors = repmat(prior.eTheta.a, eSCRno, 1);
+  % aSCRpriors = repmat([prior.aTheta.m' prior.aTheta.s' prior.aTheta.a']', aSCRno, 1);
+  % eSCRpriors = repmat(prior.eTheta.a, eSCRno, 1);
+  aSCRpriors = [prior.aTheta.m(:)'; prior.aTheta.s(:)'; prior.aTheta.a(:)'];   % 3 x aSCRno: m, s, a per response
+  eSCRpriors = repmat(prior.eTheta.a, 1, eSCRno);                               % 1 x eSCRno
   priors.muTheta = [theta(1:7) aSCRpriors(:)' eSCRpriors(:)']';
   dim.n_theta = numel(priors.muTheta);    % nb of evolution parameters
   priors.SigmaTheta = eye(dim.n_theta);
