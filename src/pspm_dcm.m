@@ -471,7 +471,7 @@ for iSn = 1:numel(model.timing)
   else
     if any(cEvnt ~= nEvnt)
       warning(['Same number of events per trial required ', ...
-        'across all sessions.']); return;
+        'across all sessions.']); sts = -1; return;
     end
   end
 
@@ -535,9 +535,9 @@ for iSn = 1:numel(model.timing)
           end
         end
 
-        if sbs_miniti(iSn) < 0
+        if sbs_miniti(sbs_id) < 0
           warning(['Error in event definition. Either events are ', ...
-            'outside the file, or trials overlap.']); return;
+            'outside the file, or trials overlap.']); sts = -1; return;
         end
 
         % invalidate last trial if interval to end of session is
@@ -559,6 +559,7 @@ end
 if all(cellfun(@isempty, sbs_trlstart))
   warning('ID:invalid_input', ['In all files there is not a ', ...
     'single subsession to be processed.']);
+  sts = -1;
   return;
 end
 
