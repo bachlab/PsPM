@@ -353,5 +353,59 @@ classdef pspm_extract_segments_test < matlab.unittest.TestCase
       this.verifyThat(expected_nan_perc, IsEqualTo(seg{i}.trial_nan_percent, 'Within', RelativeTolerance(1e-10)));
       this.verifyThat(expected_total_nan_perc, IsEqualTo(seg{i}.total_nan_percent, 'Within', RelativeTolerance(1e-10)));
     end
+
+    function test_data_mode_samples(this)
+        % Sample-based onsets and segment lengths must not be
+        % multiplied by the sampling rate.
+
+        signal = (1:100)';
+
+        timing.names = {'test'};
+        timing.onsets = {[0 2]};
+
+        options = struct( ...
+            'timeunits', 'samples', ...
+            'length', 5, ...
+            'nan_output', 'none');
+
+        expected = [1:5; 3:7];
+
+        % Check that the result is independent of the sampling rate.
+        for sr = [10 100]
+            [sts, out] = this.verifyWarningFree(@() ...
+                pspm_extract_segments('data', signal, sr, timing, options));
+
+            this.verifyEqual(sts, 1);
+            this.verifyEqual(numel(out.segments), 1);
+            this.verifyEqual(size(out.segments{1}.data), [2 5]);
+            this.verifyEqual(out.segments{1}.data, expected);
+        end
+    end
+
+    function test_data_mode_seconds(this)
+        % Second-based onsets and lengths must be converted using
+        % the sampling rate.
+
+        signal = (1:100)';
+        sr = 10;
+
+        timing.names = {'test'};
+        timing.onsets = {[0 2]};
+
+        options = struct( ...
+            'timeunits', 'seconds', ...
+            'length', 0.5, ...
+            'nan_output', 'none');
+
+        [sts, out] = this.verifyWarningFree(@() pspm_extract_segments('data', signal, sr, timing, options));
+
+        expected = [1:5; 21:25];
+
+        this.verifyEqual(sts, 1);
+        this.verifyEqual(numel(out.segments), 1);
+        this.verifyEqual(size(out.segments{1}.data), [2 5]);
+        this.verifyEqual(out.segments{1}.data, expected);
+    end
+
   end
 end
