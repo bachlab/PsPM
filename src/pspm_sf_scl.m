@@ -10,7 +10,8 @@ function [sts, scl] = pspm_sf_scl(model, options)
 %   ├──────────.sr : [numeric] [unit: Hz] sampling rate.
 %   └.missing_data : [Optional] missing epoch data, originally loaded as model.missing
 %                    from pspm_sf, but calculated into .missing_data (created
-%                    in pspm_sf and then transferred to pspm_sf_dcm.
+%                    in pspm_sf and then transferred to pspm_sf_scl).
+%                    1 = missing; missing and NaN samples are excluded.
 %   * options: the options struct (not used)
 % ● Outputs
 %   * scl    : scl outputs
@@ -32,6 +33,18 @@ if nargin < 1
   warning('No data specified'); return;
 end
 try model.scr; catch, warning('Input data is not defined.'); return; end
-scl = mean(model.scr);
+
+scr = double(model.scr(:)); 
+valid = ~isnan(scr);         % only use samples that are not NaN
+
+if isfield(model, 'missing_data') && ~isempty(model.missing_data)
+  if numel(model.missing_data) ~= numel(scr); warning('ID:invalid_input', 'model.missing_data must have the same length as model.scr.'); return; end
+  valid = valid & ~logical(model.missing_data(:));
+end
+if ~any(valid)
+  warning('ID:invalid_input', 'No valid (non-missing) data in this epoch.'); return;
+end
+
+scl = mean(scr(valid));
 sts = 1;
 
