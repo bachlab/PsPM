@@ -14,7 +14,7 @@ function [sts, out] = pspm_sf_mp(model, options)
 %   ├─.threshold: threshold for SN detection (default 0.1 mcS)
 %   ├──.theta : a (1 x 5) vector of theta values for f_SF (default: read from pspm_sf_theta)
 %   ├──.fresp : maximum frequency of modelled responses (default 0.5 Hz).
-%   ├.dispwin : display result window (default 1).
+%   ├.dispwin : display result window (default 0).
 %   └.diagnostics:
 %               Add further diagnostics to the output. Is disabled if set to be false.
 %               If set to true this will add a further field 'D' to the output struct.
@@ -80,6 +80,24 @@ if exist('errmsg') == 1, warning(errmsg); return; end
 % options
 % ------------------------------------------------------------------------
 options = pspm_options(options, 'sf_mp');
+if options.invalid;  return; end
+if ~isnumeric(options.theta) || numel(options.theta) ~= 5 || any(~isfinite(options.theta)) % should be add in the future to pspm_options
+    warning('ID:invalid_input', 'options.theta must be a numeric vector with 5 finite elements.');
+    return
+end
+options.theta = options.theta(:)';
+
+
+% The response shape is computed with the explicit Euler method (f_SF). This is
+% only stable if all eigenvalues of (I + J/sr) lie inside the unit circle;
+% otherwise the modelled SF grows without bound (e.g. default theta at 1 Hz).
+J = [0 1 0; 0 0 1; -options.theta(1:3)];
+if max(abs(eig(eye(3) + J / sr))) >= 1
+    warning('ID:invalid_input', ['The SF response model is numerically unstable ', ...
+        'at a sampling rate of %g Hz with these theta values. Use a higher sampling rate.'], sr);
+    return
+end
+
 
 % inversion settings in structure S
 % ------------------------------------------------------------------------
@@ -93,7 +111,7 @@ S.nsf = S.sfduration/S.dt;      % number of samples in modelled SF
 S.maxsf = S.n * S.dt * S.fresp; % maximum number of SF to account for
 S.sfsets = {[1, 0]};            % model single response only (latency 1, amplitude 0)
 S.tonicsets = {[],[]};          % no tonic response components
-S.theta = pspm_sf_theta;         % get SF CRF
+S.theta = options.theta;    % get SF CRF; from pspm_options not from pspm_sf_theta
 S.maxres = 0.001 * S.n;         % residual threshold per sample
 S.options = options;
 S.threshold = options.threshold;
@@ -129,7 +147,7 @@ for k = 1:S.ntail
 end
 Dindx = k;
 
-% model atoms for SF occuring in data segment --
+% model atoms for SF occurring in data segment --
 for iSet = 1:numel(S.sfsets)
   maxn = S.n;
   for k = 1:maxn
@@ -155,7 +173,8 @@ end
 % % normalise D.D and retain original amplitudes --
 % (this is to make inner product interpretable)
 D.aD = sqrt(diag(D.D*D.D'));
-D.D = D.D./repmat(D.aD, 1, size(D.D, 2));
+nonzero = D.aD > 0; % the last atoms contain only the leading zeros of the SF -> length 0, leave them as zero rows (no 0/0)
+D.D(nonzero, :) = D.D(nonzero, :)./repmat(D.aD(nonzero), 1, size(D.D, 2));
 
 % clear local variables ---
 clear Xt ut in Theta k iSet sfa maxsn D.Dindx
@@ -210,6 +229,9 @@ while S.cont
   end
 end
 
+% column vectors also when empty (no SF found, e.g. constant signal): 0x1 instead of 0x0, otherwise repmat/.* below fail
+a = a(:); asf = asf(:); ind = ind(:);
+
 S.diagnostics.num = numel(a); % number of iterations
 S.diagnostics.error = sum(S.Yres.^2); % error
 
@@ -254,7 +276,10 @@ out.y = y;
 out.yhat = Yhatprime;
 out.yhatraw = Yhat;
 out.threshold = S.threshold;
+out.theta = S.theta;
 out.time = toc(tstart);
+
+sts = 1;
 
 % diagnostic plot
 % -------------------------------------------------------------------------
