@@ -20,5 +20,5 @@ gx = Xt(1) + Xt(4) + Xt(7);
 dgdx = zeros(size(Xt,1),1);
 dgdx([1;4;7]) = 1;
 dgdPhi = [];
-if any(isnan(gx)|isinf(gx)), keyboard; end
+if any(isnan(gx)|isinf(gx)), error('ID:invalid_data_structure', 'g_SCR: predicted SCR is NaN or Inf. Check the data and the model settings.'); end
 if any(isnan(dgdx)|isinf(dgdx)), keyboard; end

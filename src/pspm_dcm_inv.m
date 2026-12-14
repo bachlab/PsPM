@@ -231,13 +231,21 @@ if options.crfupdate
   c = clock;
   fprintf('----------------------------------------------------------\n');
   fprintf('%02.0f:%02.0f:%02.0f: Estimate CRF priors', c(4:6));
-  load([settings.path, 'Data' filesep 'CRF_observed.mat']);
+
+  crf_file = fullfile(settings.path, 'Data', 'CRF_observed.mat'); % may need to change
+  % crf_file = fullfile('CRF_observed.mat');
+  if ~exist(crf_file, 'file')
+      warning('ID:nonexistent_file', ['\noptions.crfupdate needs the reference file %s, ', 'which is not part of this PsPM installation.'], crf_file);
+      return
+  end
+  load(crf_file, 'observed');
   observed_sr = 10;
+
   invopt.inF.dt = 1/observed_sr;
 
   % prepare inversion
   u = [];
-  u(1, :) = (0:numel(observed))/sr;
+  u(1, :) = (0:numel(observed))/observed_sr;
   u(2, :) = 0;
   u(3, :) = 1;
   u(4, :) = 0;
@@ -396,8 +404,10 @@ if (numel(model.meanSCR) > 1) && (~options.getrf)
     u(5 + 3 * aSCRno + k, :)    = model.fixevents(k);                % eSCR onset
   end
   u(:, 1) = 0;
-  aSCRpriors = repmat([prior.aTheta.m' prior.aTheta.s' prior.aTheta.a']', aSCRno, 1);
-  eSCRpriors = repmat(prior.eTheta.a, eSCRno, 1);
+  % aSCRpriors = repmat([prior.aTheta.m' prior.aTheta.s' prior.aTheta.a']', aSCRno, 1);
+  % eSCRpriors = repmat(prior.eTheta.a, eSCRno, 1);
+  aSCRpriors = [prior.aTheta.m(:)'; prior.aTheta.s(:)'; prior.aTheta.a(:)'];   % 3 x aSCRno: m, s, a per response
+  eSCRpriors = repmat(prior.eTheta.a, 1, eSCRno);                               % 1 x eSCRno
   priors.muTheta = [theta(1:7) aSCRpriors(:)' eSCRpriors(:)']';
   dim.n_theta = numel(priors.muTheta);    % nb of evolution parameters
   priors.SigmaTheta = eye(dim.n_theta);
@@ -602,7 +612,8 @@ if ~options.getrf
         foo = diff(events{1}{sn}(trls, :, :), [], 3)';
         foo(aSCR_dummy == 1) = 0.1;
         u(5 + u(2, 1) + (1:u(2, 1)), :) = repmat(foo(:), 1, size(u, 2));
-        aSCR_ln(1:aSCRno, trl) = foo(:, 1); % save first trial for transformation of parameter values into seconds
+        % aSCR_ln(1:aSCRno, trl) = foo(:, 1); % save first trial for transformation of parameter values into seconds
+        aSCR_ln(1:aSCRno, trls) = foo; % save all trials in window (needed when depth > number of trials)
         % - get aSCR SD upper bound (zero for dummy events, fixed SD for constrained models)
         upper_bound = min([foo(:)/2, repmat(model.constrained, [numel(foo), 1])], [], 2);
         u(5 + 2 * u(2, 1) + (1:u(2, 1)), :) = repmat(upper_bound, [1, size(u, 2)]) - sigma_offset;
@@ -744,7 +755,7 @@ if ~options.getrf
       for n = (theta_n + 3 * u(2,1) + u(3,1) + 2 * u(4, 1) + 1):2:size(priors.SigmaTheta, 1), priors.SigmaTheta(n, n) = 1e-5; end
       for n = (theta_n + 3 * u(2,1) + u(3,1) + 2 * u(4, 1) + 2):2:size(priors.SigmaTheta, 1), priors.SigmaTheta(n, n) = 1e-5; end
       % allow no uncertainty for previous SCL change
-      if trl > 1
+      if trl > 1 && u(5, 1) > 0   
         priors.SigmaTheta((end-1):end, (end-1):end) = zeros(2);
       end
       % allow no uncertainty for dummy events
@@ -829,7 +840,7 @@ if ~options.getrf
       newzfactor = model.zfactor;
     end
 
-    for trl = trlindx
+    for trl = 1:trlno   % all trials, also when depth > number of trials (single window)
       for k = 1:aSCRno
         sig.G0 = aSCR_ln(k, trl);
         aTheta(trl).m(k) = sigm(aTheta(trl).m(k), sig);
