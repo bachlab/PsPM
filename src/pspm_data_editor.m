@@ -4,7 +4,7 @@ function [sts, out] = pspm_data_editor(varargin)
 % ● Format
 %   [sts, out]  = pspm_data_editor(indata, options)
 % ● Arguments
-%   *      indata:  a file name. 
+%   *      indata:  a file name, or a numeric vector of raw data. 
 %   ┌─────options 
 %   ├.output_file:  When this is specified, marked epochs will be saved
 %   │               to a missing epochs file when clicking 'save' or 'apply'.
@@ -110,6 +110,9 @@ if numel(varargin) > 1 && isstruct(varargin{2}) % load options
 end
 guidata(hObject, handles); % Update handles structure
 if numel(varargin) > 0
+  if isstring(varargin{1}) && isscalar(varargin{1})
+    varargin{1} = char(varargin{1}); % accept string paths
+  end
   switch class(varargin{1})
     case 'char'
       if exist(varargin{1}, 'file')
@@ -123,10 +126,14 @@ if numel(varargin) > 0
       set(handles.pnlInput, 'Visible', 'off');
       handles.data = varargin{1};
       handles.input_mode = 'raw';
+      guidata(hObject, handles);
+      PlotData(hObject); % file input is plotted by loadFromFile
+    otherwise
+      warning('Input must be a file name or a numeric vector.');
   end
   handles = guidata(hObject);
   guidata(hObject, handles);
-  PlotData(hObject);
+
   % % enable the following code if output file module wants to be enabled
   % if isfield(handles, 'options') && isfield(handles.options, 'output_file')
   %   set(handles.pnlOutput, 'Visible', 'off');
@@ -233,8 +240,12 @@ set(handles.edOpenFilePath, 'String', file);
 corder = get(handles.pspm_data_editor, 'defaultAxesColorOrder'); % format channels
 cl = length(corder)-2;
 disp_names = cell(numel(channels), 1);
+% HTML in list boxes is only rendered by the Java figures used before R2025a.
+use_html = ~exist('isMATLABReleaseOlderThan', 'file') || isMATLABReleaseOlderThan('R2025a');
 for i = 1:numel(channels)
-  if strcmpi(channels{i}(2), 'events')
+  if ~use_html
+    disp_names{i} = channels{i}{1};
+  elseif strcmpi(channels{i}(2), 'events')
     disp_names{i} = sprintf('<html><font color="#DDDDDD">%s</font></html>', channels{i}{1});
   else
     m = floor((i-0.1)/cl);
@@ -246,6 +257,9 @@ for i = 1:numel(channels)
       channels{i}{1});
   end
 end
+% for i = 1:numel(channels)
+%     disp_names{i} = channels{i}{1}; % plain text: HTML is not rendered since MATLAB R2025a
+% end
 set(handles.lbChannel, 'String', disp_names);
 handles.data = data;
 handles.infos = infos;
@@ -284,6 +298,7 @@ if ~isempty(channel)
     action = 'add';
   end
   set(handles.axData, 'NextPlot', np);
+  UpdateLegend(hObject);
 end
 
 function AddPlot(hObject, chan_id, action)
@@ -314,10 +329,17 @@ else
   ydata = handles.data;
   sr = 1;
 end
+if strcmpi(handles.input_mode, 'file')
+  x_label = 'time -- second';
+  y_label = [handles.data{chan_id}.header.chantype, ' -- ', handles.data{chan_id}.header.units];
+else
+  x_label = 'sample';
+  y_label = 'data';
+end
 handles.axData = gca;
 p = plot(xdata,ydata, 'Color', color);
-xlabel('time -- second');
-ylabel([handles.data{chan_id}.header.chantype, ' -- ', handles.data{chan_id}.header.units]);
+xlabel(x_label);
+ylabel(y_label);
 handles.axData.FontSize = 14;
 set(handles.axData, 'NextPlot', 'add');
 NaN_data = NaN(numel(xdata),1);
@@ -1008,6 +1030,7 @@ if strcmpi(handles.input_mode, 'file')
     end
   end
   InterpolateData(hObject);
+  UpdateLegend(hObject);
 end
 
 function lbChannel_CreateFcn(hObject, ~, ~)
@@ -1198,3 +1221,15 @@ for ep = epochs % for each ep add an area as if drawn by the user and add to epo
   SelectedArea(hObject, 'add');
   UpdateEpochList(hObject);
 end
+
+function UpdateLegend(hObject)
+% Show which line belongs to which channel when several channels are plotted.
+handles = guidata(hObject);
+shown = find(cellfun(@(p) ~isempty(p), handles.plots));
+if ~strcmpi(handles.input_mode, 'file') || numel(shown) < 2
+    legend(handles.axData, 'off');
+    return
+end
+lines = cellfun(@(p) p.data_plot, handles.plots(shown));
+names = cellfun(@(d) d.header.chantype, handles.data(shown), 'UniformOutput', false);
+legend(handles.axData, lines, names, 'Interpreter', 'none', 'AutoUpdate', 'off');
