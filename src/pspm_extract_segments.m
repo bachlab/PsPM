@@ -218,8 +218,15 @@ if strcmpi(method, 'model') && strcmpi(data.modeltype, 'dcm')
         onsets{1} = temponsets;
     end
 else
-    [lsts, multi] = pspm_get_timing('onsets', timing, options.timeunits);
-     [msts, onsets] = pspm_multi2index(options.timeunits, multi, sr, session_duration, events);
+     [lsts, multi] = pspm_get_timing('onsets', timing, options.timeunits);
+ 
+     if strcmpi(options.timeunits, 'samples')
+        conversion_sr = 1;  % onsets are already in samples
+     else
+        conversion_sr = sr;
+     end
+
+     [msts, onsets] = pspm_multi2index(options.timeunits, multi, conversion_sr, session_duration, events);
      if lsts < 1 || msts < 1, return; end
      n_cond = numel(multi(1).names);
      for i_cond = 1:n_cond
@@ -250,8 +257,14 @@ end
 missing = cellfun(@(x, y) pspm_epochs2logical(x, y, sr), missing(:), num2cell(session_duration), 'un', false);
 
 %% extract segments
+if strcmpi(options.timeunits, 'samples')
+    segment_length = options.length;
+else
+    segment_length = pspm_time2index(options.length, sr, inf, 1);
+end
+
 for i_cond = 1:numel(onsets)
-    [sts, segments{i_cond}.data, segments{i_cond}.sessions] = pspm_extract_segments_core(data_raw, onsets{i_cond}, pspm_time2index(options.length, sr, inf, 1), missing);
+    [sts, segments{i_cond}.data, segments{i_cond}.sessions] = pspm_extract_segments_core(data_raw, onsets{i_cond}, segment_length, missing);
     if sts < 1, return; end
 end
 
@@ -281,7 +294,8 @@ for c=1:numel(onsets)
   segments{c}.trial_nan_percent = 100.0 * sum(isnan(m), 2)/size(m,2);
   segments{c}.total_nan_percent = 100.0 * sum(sum(isnan(m), 2))/numel(m);
   %   segments{c}.total_nan_percent = mean(segments{c}.trial_nan_percent);
-  segments{c}.t = linspace(sr^-1, numel(segments{c}.mean)/sr, numel(segments{c}.mean))';
+  % segments{c}.t = linspace(sr^-1, numel(segments{c}.mean)/sr, numel(segments{c}.mean))';
+  segments{c}.t = (0:(numel(segments{c}.mean) - 1))' / sr;
   %% create plot per condition
   if options.plot
     p = plot(ax, segments{c}.t, segments{c}.mean, '-', ...
