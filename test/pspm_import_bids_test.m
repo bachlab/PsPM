@@ -1,10 +1,14 @@
 classdef pspm_import_bids_test < pspm_testcase
-% Baseline and mutation tests for pspm_import_bids.
+% Baseline, mutation and regression tests for pspm_import_bids.
 %
 % Each test works on a fresh temporary copy of the BIDS dataset.
 % The baseline test compares the complete import with a stored
 % reference file. Mutation tests modify only the temporary copy
 % and verify the expected importer behavior.
+%
+% Regression tests (task/run label prefixes, events.tsv in beh/ and
+% physio/, physioevents sampling rate and OnsetSource) build a small
+% synthetic BIDS dataset in testCase.root instead.
 %
 % The original dataset and reference file are never modified.
 
@@ -15,6 +19,8 @@ properties
     temp_root
     work_dataset
     output_dir
+
+    root    % small synthetic BIDS dataset for the regression tests
 end
 
 methods (TestClassSetup)
@@ -66,6 +72,14 @@ methods (TestMethodSetup)
             'output');
 
         mkdir(testCase.output_dir);
+
+        % Empty synthetic BIDS dataset for the regression tests. It lies
+        % inside temp_root and is removed together with it.
+        testCase.root = fullfile(testCase.temp_root, 'synthetic');
+        mkdir(testCase.root);
+        testCase.write_json( ...
+            fullfile(testCase.root, 'dataset_description.json'), ...
+            struct('Name', 'regression', 'BIDSVersion', '1.10.0'));
     end
 end
 
@@ -807,6 +821,73 @@ methods (Test)
             "sub-CalinetBonn01_task-acquisition_events.json"), ...
             'events.json is missing in infos.source.file.');
     end
+
+    % --- Regression tests on the synthetic dataset (testCase.root) -------
+
+    function test_task_label_prefix(testCase)
+        % ORIG-N58: task-acq must not also match task-acqext.
+        for t = {'acq', 'acqext'}
+            write_scr(testCase.root, ['sub-01_task-' t{1} '_recording-scr']);
+            write_events(testCase.root, 'physio', ['sub-01_task-' t{1}], [10 20 30]);
+        end
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyNumElements(outfile, 2);
+    end
+
+    function test_run_label_prefix(testCase)
+        % ORIG-N58: run-1 must not also match run-10.
+        for r = {'1', '10'}
+            write_scr(testCase.root, ['sub-01_task-a_run-' r{1} '_recording-scr']);
+            write_events(testCase.root, 'physio', ['sub-01_task-a_run-' r{1}], [10 20 30]);
+        end
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        testCase.verifyNumElements(outfile, 2);
+    end
+
+    function test_events_in_beh_and_physio(testCase)
+        % ORIG-N59: same events.tsv in beh/ and physio/ -> take beh/.
+        write_scr(testCase.root, 'sub-01_task-a_recording-scr');
+        write_events(testCase.root, 'physio', 'sub-01_task-a', [10 20 30]);
+        write_events(testCase.root, 'beh', 'sub-01_task-a', [11 21 31]);
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        marker = get_channel(outfile{1}, 'marker');
+        testCase.verifyEqual(marker.data(:)', [11 21 31], 'AbsTol', 1e-9, ...
+            'events.tsv in beh/ should be preferred.');
+    end
+
+    function test_physioevents_sr_from_recording(testCase)
+        % ORIG-N60: no RECCFG message, no SamplingFrequency in
+        % physioevents.json -> use the rate of the eye recording (100 Hz).
+        write_eye(testCase.root, false);
+        write_physioevents(testCase.root, [], [5 20]);
+        write_events(testCase.root, 'physio', 'sub-01_task-a', [10 20 30]);
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        verify_events(testCase, outfile{1});
+    end
+
+    function test_onsetsource_row_index(testCase)
+        % ORIG-N79: OnsetSource "n/a" -> onsets are 0-based row indices.
+        write_eye(testCase.root, false);
+        write_physioevents(testCase.root, 'n/a', [500 2000]);
+        write_events(testCase.root, 'physio', 'sub-01_task-a', [10 20 30]);
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        verify_events(testCase, outfile{1});
+    end
+
+    function test_onsetsource_timestamp_ms(testCase)
+        % ORIG-N79: OnsetSource = column "timestamp" in ms, origin 1e6 ms.
+        write_eye(testCase.root, true);
+        write_physioevents(testCase.root, 'timestamp', 1e6 + [5000 20000]);
+        write_events(testCase.root, 'physio', 'sub-01_task-a', [10 20 30]);
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        verify_events(testCase, outfile{1});
+    end
 end
 
 methods (Access = private)
@@ -1231,4 +1312,94 @@ methods (Access = private)
             ['sub-CalinetBonn01_task-acquisition_' suffix]);
     end
 end
+end
+
+
+% ---------------------------------------------------------------------------
+function [sts, outfile] = run_import(testCase)
+out = fullfile(testCase.root, 'derivatives');
+[~, sts, outfile] = evalc('pspm_import_bids(testCase.root, out)');
+end
+
+function verify_events(testCase, file)
+% 60 s at 100 Hz; blink 5.00-5.20 s, saccade 20.00-20.05 s
+blink = get_channel(file, 'blink_r');
+saccade = get_channel(file, 'saccade_r');
+testCase.verifyEqual(blink.header.sr, 100);
+testCase.verifyEqual(numel(blink.data), 6000);
+testCase.verifyEqual(find(blink.data)', 501:520);
+testCase.verifyEqual(find(saccade.data)', 2001:2005);
+end
+
+function chan = get_channel(file, chantype)
+L = load(file);
+k = find(cellfun(@(c) strcmp(c.header.chantype, chantype), L.data), 1);
+assert(~isempty(k), 'Channel %s not found.', chantype);
+chan = L.data{k};
+end
+
+function write_scr(root, stem)
+d = fullfile(root, 'sub-01', 'physio');
+if ~isfolder(d), mkdir(d); end
+write_json_file(fullfile(d, [stem '_physio.json']), struct('Columns', {{'scr'}}, ...
+    'SamplingFrequency', 10, 'StartTime', 0, 'scr', struct('Units', 'uS')));
+write_tsv_gz(fullfile(d, [stem '_physio.tsv']), (1:600)' / 100);
+end
+
+function write_eye(root, with_timestamp)
+d = fullfile(root, 'sub-01', 'physio');
+if ~isfolder(d), mkdir(d); end
+n = 6000;
+J = struct('SamplingFrequency', 100, 'StartTime', 0, 'RecordedEye', 'right', ...
+    'GazeRange', struct('xmin', 0, 'xmax', 100, 'ymin', 0, 'ymax', 100), ...
+    'SampleCoordinateUnits', 'mm', 'pupil_size', struct('Units', 'mm'));
+M = [50 * ones(n, 2), 3 * ones(n, 1)];
+if with_timestamp
+    J.Columns = {'timestamp', 'x_coordinate', 'y_coordinate', 'pupil_size'};
+    J.timestamp = struct('Units', 'ms', 'Origin', 'System startup');
+    M = [1e6 + (0:n-1)' * 10, M];
+else
+    J.Columns = {'x_coordinate', 'y_coordinate', 'pupil_size'};
+end
+write_json_file(fullfile(d, 'sub-01_task-a_recording-eye1_physio.json'), J);
+write_tsv_gz(fullfile(d, 'sub-01_task-a_recording-eye1_physio.tsv'), M);
+end
+
+function write_physioevents(root, onset_source, onsets)
+d = fullfile(root, 'sub-01', 'physio');
+J = struct('Columns', {{'onset', 'duration', 'trial_type', 'message'}});
+if ~isempty(onset_source)
+    J.OnsetSource = onset_source;
+end
+write_json_file(fullfile(d, 'sub-01_task-a_recording-eye1_physioevents.json'), J);
+f = fullfile(d, 'sub-01_task-a_recording-eye1_physioevents.tsv');
+fid = fopen(f, 'w');
+fprintf(fid, '%.4f\t%.4f\tblink\tn/a\n', onsets(1), 0.2);
+fprintf(fid, '%.4f\t%.4f\tsaccade\tn/a\n', onsets(2), 0.05);
+fclose(fid);
+gzip(f); delete(f);
+end
+
+function write_events(root, folder, stem, onsets)
+d = fullfile(root, 'sub-01', folder);
+if ~isfolder(d), mkdir(d); end
+write_json_file(fullfile(d, [stem '_events.json']), struct( ...
+    'onset', struct('Units', 's'), ...
+    'StimulusPresentation', struct('ScreenDistance', 500, 'ScreenOrigin', {{'top', 'left'}}, ...
+    'ScreenRefreshRate', 60, 'ScreenResolution', [1920 1080], 'ScreenSize', [0.5 0.3])));
+fid = fopen(fullfile(d, [stem '_events.tsv']), 'w');
+fprintf(fid, 'onset\tduration\tevent_type\n');
+fprintf(fid, '%.3f\t0\tCS\n', onsets);
+fclose(fid);
+end
+
+function write_json_file(f, s)
+fid = fopen(f, 'w');
+fprintf(fid, '%s', jsonencode(s));
+fclose(fid);
+end
+
+function write_tsv_gz(f, x)
+writematrix(x, f, 'FileType', 'text', 'Delimiter', '\t');
+gzip(f); delete(f);
 end
