@@ -47,11 +47,15 @@ if ~istable(marker_tsv_data_table)
     return;
 end
 
+vars = marker_tsv_data_table.Properties.VariableNames;
+if ~ismember('event_type', vars) && ismember('trial_type', vars)
+    marker_tsv_data_table.event_type = marker_tsv_data_table.trial_type;
+end
+
 required_columns = {'onset', 'event_type'};
 
 if ~all(ismember(required_columns,  marker_tsv_data_table.Properties.VariableNames))
-    warning('ID:invalid_events', ['Events table is missing required columns in:\n%s\n' ...
-        'Required columns: onset and event_type.'], events_tsv_filepath);
+    warning(['ID:invalid_events', 'Required columns: onset and event_type or trial_type.'], events_tsv_filepath);
     marker_data = [];
     return;
 end

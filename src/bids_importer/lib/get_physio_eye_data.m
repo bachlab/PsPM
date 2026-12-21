@@ -270,13 +270,16 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
         return
     end
 
-    % Try to recover sampling rate from RECCFG message
-    % Sampling rate: 
-    % 1. RECCFG message (EyeLink), 
-    % 2. SamplingFrequency in physioevents.json (not BIDS, kept for older files), 
-    % 3. sampling rate of the associated eye recording (BIDS).
+    % Sampling rate:
+    % 1. sampling rate of the associated eye recording (BIDS: onsets lie on its time line),
+    % 2. RECCFG message (EyeLink tracker setting), if the recording has none,
+    % 3. SamplingFrequency in physioevents.json (not BIDS, kept for older files).
+    
+    if ~isempty(sr_recording); sr = sr_recording; end
+
     indices_reccfg = find(contains(string(marker_tsv_data_table.message), 'RECCFG'), 1);
-    if ~isempty(indices_reccfg)
+
+    if isempty(sr) && ~isempty(indices_reccfg) 
         reccfg = split(string(marker_tsv_data_table.message(indices_reccfg)));
         if numel(reccfg) >= 3
             sr_candidate = str2double(reccfg{3});
@@ -291,9 +294,7 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
             sr = sr_candidate;
         end
     end
-    if isempty(sr)
-        sr = sr_recording;
-    end
+
     if isempty(sr)
         warning('ID:no_physio_events_sr', ...
             ['No sampling rate found for physio events in:\n%s\n' ...

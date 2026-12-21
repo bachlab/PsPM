@@ -888,6 +888,66 @@ methods (Test)
         testCase.verifyEqual(sts, 1);
         verify_events(testCase, outfile{1});
     end
+    function test_physioevents_sr_prefers_recording(testCase)
+        % Events lie on the time line of the eye recording (BIDS). An
+        % EyeLink RECCFG message with a different rate (here 50 Hz, the
+        % tracker setting) must not override the recording rate (100 Hz).
+        write_eye(testCase.root, false);
+        write_physioevents(testCase.root, [], [5 20], 50);
+        write_events(testCase.root, 'physio', 'sub-01_task-a', [10 20 30]);
+        [sts, outfile] = run_import(testCase);
+        testCase.verifyEqual(sts, 1);
+        verify_events(testCase, outfile{1});
+    end
+    function test_marker_names_from_trial_type(testCase)
+        % ORIG-N61: the BIDS standard column trial_type must give markers
+        % with names (CALINET uses the PsPM column event_type instead).
+        events_tsv = testCase.physio_file('events.tsv');
+        rows = splitlines(string(fileread(events_tsv)));
+        rows = rows(strlength(rows) > 0);
+        rows(1) = replace(rows(1), "event_type", "trial_type");
+        file_id = fopen(events_tsv, 'w');
+        fprintf(file_id, '%s\n', rows);
+        fclose(file_id);
+
+        [sts, outfiles] = pspm_import_bids( ...
+            testCase.work_dataset, testCase.output_dir);
+        testCase.verifyEqual(sts, 1);
+        imported = load(outfiles{1}, 'data');
+        types = testCase.channel_types(imported.data);
+        testCase.assertTrue(any(types == "marker"), ...
+            'No marker channel when events.tsv uses trial_type.');
+        marker = imported.data{types == "marker"};
+        testCase.verifyNumElements(marker.data, 40);
+        testCase.verifyEqual(string(marker.markerinfo.name(1)), "CSpu");
+    end
+    function test_marker_names_required(testCase)
+        % ORIG-N61: a name column (event_type or trial_type) is required.
+        % Without it no marker channel is imported, and the warning is
+        % repeated in the summary at the end of the import.
+        events_tsv = testCase.physio_file('events.tsv');
+        rows = splitlines(string(fileread(events_tsv)));
+        rows = rows(strlength(rows) > 0);
+        cells = split(rows, sprintf('\t'));
+        cells(:, cells(1, :) == "event_type") = [];
+        file_id = fopen(events_tsv, 'w');
+        fprintf(file_id, '%s\n', join(cells, sprintf('\t')));
+        fclose(file_id);
+
+        [txt, sts, outfiles] = evalc( ...
+            'pspm_import_bids(testCase.work_dataset, testCase.output_dir)');
+        testCase.verifyEqual(sts, 1);
+        imported = load(outfiles{1}, 'data');
+        types = testCase.channel_types(imported.data);
+        testCase.verifyFalse(any(types == "marker"), ...
+            'A marker channel was imported without event_type/trial_type.');
+
+        summary = extractAfter(txt, "Import Completed");
+        testCase.verifyTrue(contains(summary, "Warnings (1)"), ...
+            'The summary does not list the warning.');
+        testCase.verifyTrue(contains(summary, "event_type or trial_type"), ...
+            'The summary does not explain the warning.');
+    end
 end
 
 methods (Access = private)
@@ -1365,7 +1425,8 @@ write_json_file(fullfile(d, 'sub-01_task-a_recording-eye1_physio.json'), J);
 write_tsv_gz(fullfile(d, 'sub-01_task-a_recording-eye1_physio.tsv'), M);
 end
 
-function write_physioevents(root, onset_source, onsets)
+function write_physioevents(root, onset_source, onsets, reccfg_sr)
+% reccfg_sr (optional): adds an EyeLink "RECCFG" message row with this rate
 d = fullfile(root, 'sub-01', 'physio');
 J = struct('Columns', {{'onset', 'duration', 'trial_type', 'message'}});
 if ~isempty(onset_source)
@@ -1374,6 +1435,9 @@ end
 write_json_file(fullfile(d, 'sub-01_task-a_recording-eye1_physioevents.json'), J);
 f = fullfile(d, 'sub-01_task-a_recording-eye1_physioevents.tsv');
 fid = fopen(f, 'w');
+if nargin > 3
+    fprintf(fid, '0.0000\tn/a\tn/a\tRECCFG CR %g 2 0 R\n', reccfg_sr);
+end
 fprintf(fid, '%.4f\t%.4f\tblink\tn/a\n', onsets(1), 0.2);
 fprintf(fid, '%.4f\t%.4f\tsaccade\tn/a\n', onsets(2), 0.05);
 fclose(fid);
