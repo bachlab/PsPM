@@ -96,8 +96,7 @@ for pair_index = 1:numel(event_pairs)
     end
 
     fprintf('PEVs:\t%s\n', events_tsv_filepath);
-    data_events = get_physio_events_data( ...
-        events_json_filepath, events_tsv_filepath, false);
+    data_events = get_physio_events_data(events_json_filepath, events_tsv_filepath, false, pair.sr);
 
     if isempty(data_events)
         continue;
@@ -186,7 +185,7 @@ sts = 1;
 end
 
 
-function data = get_physio_events_data(events_json_filepath, events_tsv_filepath, noColumnField)
+function data = get_physio_events_data(events_json_filepath, events_tsv_filepath, noColumnField, sr_recording)
 %GET_PHYSIO_EVENTS_DATA Read BIDS physio/events data and build binary PsPM channels.
 %
 % Reads events metadata from JSON and sample/event rows from TSV/TSV.GZ.
@@ -201,11 +200,14 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
 %   data{s,1}.data            binary vector
 %   data{s,1}.header.chantype e.g. 'blink_c'
 %   data{s,1}.header.units    event label
-%   data{s,1}.header.sr       sampling rate
+%   data{s,1}.header.sr       sampling rate (RECCFG, physioevents.json, or the associated eye recording)
 %   data{s,1}.header.StartTime
 
     data = {};
-    sr = 1;                % default fallback
+    sr = [];               % determined below; no silent fallback
+    if nargin < 4
+        sr_recording = [];
+    end
     has_headings = false;
     col_types = {'double', 'double', 'char', 'char', 'char'}; % should 4 and 5 not be double?
 
@@ -270,8 +272,11 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
     end
 
     % Try to recover sampling rate from RECCFG message
+    % Sampling rate: 
+    % 1. RECCFG message (EyeLink), 
+    % 2. SamplingFrequency in physioevents.json (not BIDS, kept for older files), 
+    % 3. sampling rate of the associated eye recording (BIDS).
     indices_reccfg = find(contains(string(marker_tsv_data_table.message), 'RECCFG'), 1);
-
     if ~isempty(indices_reccfg)
         reccfg = split(string(marker_tsv_data_table.message(indices_reccfg)));
         if numel(reccfg) >= 3
@@ -280,11 +285,22 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
                 sr = sr_candidate;
             end
         end
-    elseif isfield(event_json, 'SamplingFrequency')
-        sr_candidate = event_json.SamplingFrequency; 
+    end
+    if isempty(sr) && isfield(event_json, 'SamplingFrequency')
+        sr_candidate = event_json.SamplingFrequency;
         if isnumeric(sr_candidate) && isscalar(sr_candidate) && sr_candidate > 0
             sr = sr_candidate;
         end
+    end
+    if isempty(sr)
+        sr = sr_recording;
+    end
+    if isempty(sr)
+        warning('ID:no_physio_events_sr', ...
+            ['No sampling rate found for physio events in:\n%s\n' ...
+             'Physio events are not imported.'], events_tsv_filepath);
+        data = {};
+        return
     end
 
     % Remove header/config rows if present
@@ -423,7 +439,7 @@ function pairs = resolve_physioevent_pairs(tsv_paths, eye_entries)
 % normalize_eye_entries function determines laterality from its metadata.
 % A lone legacy pair without a recording entity remains supported.
 
-pairs = struct('tsv', {}, 'json', {}, 'side', {});
+pairs = struct('tsv', {}, 'json', {}, 'side', {},'sr', {});
 paths = string(tsv_paths);
 paths = paths(:);
 paths = paths(~ismissing(paths) & strlength(paths) > 0);
@@ -499,6 +515,21 @@ for i = 1:numel(paths)
         error('PsPM:MissingEyeEventSide', ...
             'Cannot resolve the recorded eye for physioevents file:\n%s', ...
             char(paths(i)));
+    end
+
+    % Sampling rate of the associated eye recording(s). BIDS: physioevents
+    % onsets refer to the time line of the corresponding *_physio file.
+    rates = [];
+    for k = 1:numel(entries)
+        if isfield(entries{k}, 'meta') && isfield(entries{k}.meta, 'SamplingFrequency')
+            rates(end + 1) = double(entries{k}.meta.SamplingFrequency); %#ok<AGROW>
+        end
+    end
+    rates = unique(rates(isfinite(rates) & rates > 0));
+    if isscalar(rates)
+        pair.sr = rates;
+    else
+        pair.sr = [];
     end
 
     pair.tsv = char(paths(i));
