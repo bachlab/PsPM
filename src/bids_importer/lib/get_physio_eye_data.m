@@ -96,8 +96,7 @@ for pair_index = 1:numel(event_pairs)
     end
 
     fprintf('PEVs:\t%s\n', events_tsv_filepath);
-    data_events = get_physio_events_data( ...
-        events_json_filepath, events_tsv_filepath, false);
+    data_events = get_physio_events_data(events_json_filepath, events_tsv_filepath, false, pair.sr, pair.ref);
 
     if isempty(data_events)
         continue;
@@ -186,7 +185,7 @@ sts = 1;
 end
 
 
-function data = get_physio_events_data(events_json_filepath, events_tsv_filepath, noColumnField)
+function data = get_physio_events_data(events_json_filepath, events_tsv_filepath, noColumnField, sr_recording, ref_recording)
 %GET_PHYSIO_EVENTS_DATA Read BIDS physio/events data and build binary PsPM channels.
 %
 % Reads events metadata from JSON and sample/event rows from TSV/TSV.GZ.
@@ -201,11 +200,14 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
 %   data{s,1}.data            binary vector
 %   data{s,1}.header.chantype e.g. 'blink_c'
 %   data{s,1}.header.units    event label
-%   data{s,1}.header.sr       sampling rate
+%   data{s,1}.header.sr       sampling rate (RECCFG, physioevents.json, or the associated eye recording)
 %   data{s,1}.header.StartTime
 
     data = {};
-    sr = 1;                % default fallback
+    sr = [];               % determined below; no silent fallback
+    if nargin < 4; sr_recording  = [];   end
+    if nargin < 5; ref_recording = [];   end
+
     has_headings = false;
     col_types = {'double', 'double', 'char', 'char', 'char'}; % should 4 and 5 not be double?
 
@@ -263,16 +265,21 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
     supported_events = ["blink", "saccade"];
     has_supported_event = any(ismember(event_type, supported_events));
     if ~has_supported_event
-        warning('ID:no_physio_events', ...
-                ['No blink or saccade events were found in:\n%s'],events_tsv_filepath);
+        warning('ID:no_physio_events', ['No blink or saccade events were found in:\n%s'],events_tsv_filepath);
         data = {};
         return
     end
 
-    % Try to recover sampling rate from RECCFG message
+    % Sampling rate:
+    % 1. sampling rate of the associated eye recording (BIDS: onsets lie on its time line),
+    % 2. RECCFG message (EyeLink tracker setting), if the recording has none,
+    % 3. SamplingFrequency in physioevents.json (not BIDS, kept for older files).
+    
+    if ~isempty(sr_recording); sr = sr_recording; end
+
     indices_reccfg = find(contains(string(marker_tsv_data_table.message), 'RECCFG'), 1);
 
-    if ~isempty(indices_reccfg)
+    if isempty(sr) && ~isempty(indices_reccfg) 
         reccfg = split(string(marker_tsv_data_table.message(indices_reccfg)));
         if numel(reccfg) >= 3
             sr_candidate = str2double(reccfg{3});
@@ -280,20 +287,34 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
                 sr = sr_candidate;
             end
         end
-    elseif isfield(event_json, 'SamplingFrequency')
-        sr_candidate = event_json.SamplingFrequency; 
+    end
+    if isempty(sr) && isfield(event_json, 'SamplingFrequency')
+        sr_candidate = event_json.SamplingFrequency;
         if isnumeric(sr_candidate) && isscalar(sr_candidate) && sr_candidate > 0
             sr = sr_candidate;
         end
+    end
+
+    if isempty(sr)
+        warning('ID:no_physio_events_sr', ...
+            ['No sampling rate found for physio events in:\n%s\n' ...
+             'Physio events are not imported.'], events_tsv_filepath);
+        data = {};
+        return
     end
 
     % Remove header/config rows if present
     idx_header = strcmp(event_type, 'n/a') &  ~strcmp(string(marker_tsv_data_table.message), 'CS');
     
     idx_data = ~idx_header;
-    
-    onsets = marker_tsv_data_table.onset(idx_data); % in s
-    duration = marker_tsv_data_table.duration(idx_data); % in s
+
+    onsets = marker_tsv_data_table.onset(idx_data);        % unit given by OnsetSource
+    duration = marker_tsv_data_table.duration(idx_data);   % in s (BIDS)
+
+    % Convert onsets to seconds from the first sample of the recording
+    [onsets, sts_o] = onsets_to_seconds(onsets, event_json, ref_recording, sr_recording, events_tsv_filepath);
+    if sts_o < 1;  data = {}; return; end
+
     event_type = event_type(idx_data);
 
     if isempty(onsets)
@@ -301,8 +322,6 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
         data = {};
         return
     end
-
-
     
     supported_signals = ["blink", "saccade"];
     supported_channels = ["blink_c", "saccade_c"];
@@ -328,8 +347,8 @@ function data = get_physio_events_data(events_json_filepath, events_tsv_filepath
             starts_sec = onsets(idx_signal);
             ends_sec   = onsets(idx_signal) + duration(idx_signal);
 
-            starts_idx = max(1, floor(starts_sec * sr) + 1);
-            ends_idx   = min(n_samples, ceil(ends_sec * sr));
+            starts_idx = max(1, pspm_time2index(starts_sec, sr, n_samples));
+            ends_idx   = pspm_time2index(ends_sec, sr, n_samples, 1);
 
             for i = 1:numel(starts_idx)
                 if ends_idx(i) >= starts_idx(i)
@@ -423,7 +442,7 @@ function pairs = resolve_physioevent_pairs(tsv_paths, eye_entries)
 % normalize_eye_entries function determines laterality from its metadata.
 % A lone legacy pair without a recording entity remains supported.
 
-pairs = struct('tsv', {}, 'json', {}, 'side', {});
+pairs = struct('tsv', {}, 'json', {}, 'side', {}, 'sr', {}, 'ref', {});
 paths = string(tsv_paths);
 paths = paths(:);
 paths = paths(~ismissing(paths) & strlength(paths) > 0);
@@ -501,9 +520,87 @@ for i = 1:numel(paths)
             char(paths(i)));
     end
 
+    % Sampling rate of the associated eye recording(s). BIDS: physioevents
+    % onsets refer to the time line of the corresponding *_physio file.
+    rates = [];
+    for k = 1:numel(entries)
+        if isfield(entries{k}, 'meta') && isfield(entries{k}.meta, 'SamplingFrequency')
+            rates(end + 1) = double(entries{k}.meta.SamplingFrequency); %#ok<AGROW>
+        end
+    end
+    rates = unique(rates(isfinite(rates) & rates > 0));
+    if isscalar(rates)
+        pair.sr = rates;
+    else
+        pair.sr = [];
+    end
+    pair.ref = entries{1};
+
     pair.tsv = char(paths(i));
     pair.json = regexprep(pair.tsv, '\.tsv(\.gz)?$', '.json');
     pair.side = side;
     pairs(end + 1) = pair; %#ok<AGROW>
 end
+end
+
+function [onsets, sts] = onsets_to_seconds(onsets, event_json, ref_recording, sr_recording, events_tsv_filepath)
+%ONSETS_TO_SECONDS Convert physioevents onsets to seconds from the first
+% sample of the associated recording, following BIDS OnsetSource:
+%   "n/a"        -> onsets are 0-based row indices of the *_physio file
+%   column name  -> onsets are values of that column of the *_physio file
+% Without OnsetSource (not BIDS conform) onsets stay in seconds.
+
+sts = -1;
+if ~isfield(event_json, 'OnsetSource') || isempty(event_json.OnsetSource)
+    sts = 1;
+    return
+end
+src = char(event_json.OnsetSource);
+
+% Row indices
+if strcmpi(src, 'n/a')
+    if isempty(sr_recording)
+        warning('ID:no_physio_events_sr', ...
+            ['OnsetSource is "n/a" (row indices) in:\n%s\n' ...
+            'but the sampling rate of the recording is unknown. ' ...
+            'Physio events are not imported.'], events_tsv_filepath);
+        sts = -1;
+        return
+    end
+    onsets = onsets / sr_recording;
+     sts = 1;
+    return
+end
+
+% Column of the recording
+if isempty(ref_recording) || ~isfield(ref_recording, 'table') || ...
+        ~istable(ref_recording.table) || ...
+        ~ismember(src, ref_recording.table.Properties.VariableNames)
+    warning('ID:unknown_onset_source', ...
+        ['OnsetSource "%s" in:\n%s\nis not a column of the recording; ' ...
+        'onsets are read as seconds.'], src, events_tsv_filepath);
+    sts = 1;
+    return
+end
+t = ref_recording.table.(src);
+t0 = t(find(isfinite(t), 1));
+
+factor = 1;
+if isfield(ref_recording.meta, src) && isstruct(ref_recording.meta.(src)) && ...
+        isfield(ref_recording.meta.(src), 'Units')
+    switch lower(char(ref_recording.meta.(src).Units))
+        case {'s', 'sec', 'second', 'seconds'}
+            factor = 1;
+        case {'ms', 'millisecond', 'milliseconds'}
+            factor = 1e-3;
+        case {'us', [char(181) 's'], 'microsecond', 'microseconds'}
+            factor = 1e-6;
+        otherwise
+            warning('ID:unknown_onset_units', ...
+                'Unknown Units "%s" of column "%s"; onsets are read as seconds.', ...
+                char(ref_recording.meta.(src).Units), src);
+    end
+end
+onsets = (onsets - t0) * factor;
+sts = 1;
 end

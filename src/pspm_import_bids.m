@@ -90,6 +90,7 @@ if isempty(settings)
 end
 sts = -1;  
 outfile = {};
+import_notes = strings(0, 1);   
 dataset_description = struct();
 
 % checks inputs
@@ -350,10 +351,12 @@ for i = 1:length(subject_list)
                         );
 
                         if isempty(marker_chan)
-                            warning('ID:invalid_events', ...
-                                ['No valid marker data could be read from:\n%s\n' ...
-                                 'Continuing without behavioral events.'], ...
+                            msg = sprintf(['No valid marker data could be read from:\n%s\n' ...
+                                'Required columns: onset and event_type or trial_type. ' ...
+                                'Continuing without behavioral events.'], ...
                                 events_tsv_filepath);
+                            warning('ID:invalid_events', '%s', msg);
+                            import_notes(end + 1, 1) = msg; %#ok<AGROW>
                         else
                             behavioral_events_imported = true;
                         end
@@ -501,7 +504,8 @@ pspm_bids_importer_footer( ...
     nSessions, ...
     nRuns, ...
     nTasks, ...
-    save_path ...
+    save_path, ...
+    import_notes ...
 )
 end
 
@@ -670,7 +674,7 @@ fprintf('=======================================================================
 end
 
 
-function pspm_bids_importer_footer(nSubjects, nSessions, nRuns, nTasks, output_dir)
+function pspm_bids_importer_footer(nSubjects, nSessions, nRuns, nTasks, output_dir,notes)
 
 timestamp = string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss'));
 fprintf('================================================================================\n');
@@ -699,6 +703,15 @@ end
 
 if nargin >= 5 && ~isempty(output_dir)
     fprintf('  Output directory   : %s\n', output_dir);
+end
+
+if nargin >= 6 && ~isempty(notes)
+    fprintf('--------------------------------------------------------------------------------\n');
+    fprintf('  Warnings (%d):\n', numel(notes));
+    for i = 1:numel(notes)
+        fprintf('  - %s\n', strrep(notes(i), newline, [newline '    ']));
+    end
+    fprintf('--------------------------------------------------------------------------------\n');
 end
 
 fprintf('  Finished at        : %s\n', timestamp);
